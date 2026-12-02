@@ -1,7 +1,6 @@
 const prisma = require('../lib/prisma');
-const auditService = require('./auditService');
-const inventoryService = require('./inventoryService');
 const procurementService = require('./procurementService');
+const { parsePositiveInt, createHttpError } = require('../lib/validation');
 
 const soIncludes = {
   lines: {
@@ -12,6 +11,32 @@ const soIncludes = {
   createdBy: {
     select: { id: true, name: true, email: true, role: true },
   },
+};
+
+const normalizeOrderLines = (lines) => {
+  if (!Array.isArray(lines) || lines.length === 0) {
+    throw createHttpError(400, 'At least one sales order line is required.');
+  }
+
+  return lines.map((line) => {
+    const productId = parsePositiveInt(line.productId);
+    const qty = parsePositiveInt(line.qty);
+    const unitPrice = Number(line.unitPrice);
+    const gstPercent = line.gstPercent !== undefined ? Number(line.gstPercent) : 18;
+    const discount = line.discount !== undefined ? Number(line.discount) : 0;
+
+    if (!productId || !qty || !Number.isFinite(unitPrice) || unitPrice < 0) {
+      throw createHttpError(400, 'Each sales line requires valid productId, positive qty, and non-negative unitPrice.');
+    }
+
+    return {
+      productId,
+      qty,
+      unitPrice,
+      gstPercent: Number.isFinite(gstPercent) && gstPercent >= 0 ? gstPercent : 18,
+      discount: Number.isFinite(discount) && discount >= 0 ? discount : 0,
+    };
+  });
 };
 
 /**
@@ -37,11 +62,25 @@ const getSalesOrderById = async (id) => {
 /**
  * Generate a unique invoice number: INV-YYYY-XXXXXX
  */
-const generateInvoiceNo = async () => {
+const generateInvoiceNo = async (tx = prisma) => {
   const year = new Date().getFullYear();
-  const count = await prisma.salesOrder.count();
-  const seq = String(count + 1).padStart(6, '0');
-  return `INV-${year}-${seq}`;
+  const prefix = `INV-${year}-`;
+  const existing = await tx.salesOrder.findMany({
+    where: { invoiceNo: { startsWith: prefix } },
+    select: { invoiceNo: true },
+  });
+
+  let maxSeq = 0;
+  for (const row of existing) {
+    const suffix = row.invoiceNo?.slice(prefix.length);
+    const num = Number.parseInt(suffix, 10);
+    if (Number.isInteger(num) && num > maxSeq) {
+      maxSeq = num;
+    }
+  }
+
+  const seq = String(maxSeq + 1).padStart(6, '0');
+  return `${prefix}${seq}`;
 };
 
 /**
@@ -52,52 +91,62 @@ const createSalesOrder = async ({
   customerPhone,
   customerAddress,
   invoiceNo,
+  orderDate,
   paymentMethod,
   paidAmount,
   notes,
   lines,
   createdById,
 }) => {
-  const resolvedInvoiceNo = invoiceNo || (await generateInvoiceNo());
+  const normalizedLines = normalizeOrderLines(lines);
+  const parsedOrderDate = orderDate ? new Date(orderDate) : undefined;
+  if (orderDate && Number.isNaN(parsedOrderDate.getTime())) {
+    throw createHttpError(400, 'Invalid orderDate.');
+  }
 
-  const order = await prisma.$transaction(async (tx) => {
-    const so = await tx.salesOrder.create({
-      data: {
-        customerName,
-        customerPhone: customerPhone || null,
-        customerAddress: customerAddress || null,
-        invoiceNo: resolvedInvoiceNo,
-        paymentMethod: paymentMethod || 'Cash',
-        paidAmount: paidAmount ? parseFloat(paidAmount) : 0,
-        notes: notes || null,
-        createdById,
-        lines: {
-          create: lines.map((line) => ({
-            productId: line.productId,
-            qty: line.qty,
-            unitPrice: line.unitPrice,
-            gstPercent: line.gstPercent ?? 18,
-            discount: line.discount ?? 0,
-          })),
+  try {
+    const order = await prisma.$transaction(async (tx) => {
+      const trimmedInvoice = invoiceNo ? String(invoiceNo).trim() : '';
+      const resolvedInvoiceNo = trimmedInvoice || (await generateInvoiceNo(tx));
+
+      const so = await tx.salesOrder.create({
+        data: {
+          customerName,
+          customerPhone: customerPhone || null,
+          customerAddress: customerAddress || null,
+          invoiceNo: resolvedInvoiceNo,
+          ...(parsedOrderDate ? { orderDate: parsedOrderDate } : {}),
+          paymentMethod: paymentMethod || 'Cash',
+          paidAmount: paidAmount ? parseFloat(paidAmount) : 0,
+          notes: notes || null,
+          createdById,
+          lines: {
+            create: normalizedLines,
+          },
         },
-      },
-      include: soIncludes,
+        include: soIncludes,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          module: 'SALES',
+          action: 'CREATE',
+          referenceId: so.id,
+          changedById: createdById,
+          afterData: { customerName, invoiceNo: resolvedInvoiceNo, lines: normalizedLines },
+        },
+      });
+
+      return so;
     });
 
-    await tx.auditLog.create({
-      data: {
-        module: 'SALES',
-        action: 'CREATE',
-        referenceId: so.id,
-        changedById: createdById,
-        afterData: { customerName, lines },
-      },
-    });
-
-    return so;
-  });
-
-  return order;
+    return order;
+  } catch (error) {
+    if (error?.code === 'P2002') {
+      throw createHttpError(400, 'Invoice number already exists.');
+    }
+    throw error;
+  }
 };
 
 /**
@@ -109,54 +158,67 @@ const updateSalesOrder = async (id, data) => {
     include: { lines: true },
   });
 
-  if (!existing) throw new Error('Sales order not found.');
-  if (existing.status !== 'DRAFT') throw new Error('Only DRAFT orders can be updated.');
+  if (!existing) throw createHttpError(404, 'Sales order not found.');
+  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be updated.');
 
-  return prisma.$transaction(async (tx) => {
-    // Build scalar update payload
-    const scalarUpdate = {};
-    if (data.customerName !== undefined) scalarUpdate.customerName = data.customerName;
-    if (data.customerPhone !== undefined) scalarUpdate.customerPhone = data.customerPhone || null;
-    if (data.customerAddress !== undefined) scalarUpdate.customerAddress = data.customerAddress || null;
-    if (data.paymentMethod !== undefined) scalarUpdate.paymentMethod = data.paymentMethod;
-    if (data.paidAmount !== undefined) scalarUpdate.paidAmount = parseFloat(data.paidAmount) || 0;
-    if (data.notes !== undefined) scalarUpdate.notes = data.notes || null;
+  const normalizedLines = data.lines !== undefined ? normalizeOrderLines(data.lines) : null;
 
-    if (Object.keys(scalarUpdate).length > 0) {
-      await tx.salesOrder.update({ where: { id }, data: scalarUpdate });
-    }
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // Build scalar update payload
+      const scalarUpdate = {};
+      if (data.customerName !== undefined) scalarUpdate.customerName = data.customerName;
+      if (data.customerPhone !== undefined) scalarUpdate.customerPhone = data.customerPhone || null;
+      if (data.customerAddress !== undefined) scalarUpdate.customerAddress = data.customerAddress || null;
+      if (data.invoiceNo !== undefined && data.invoiceNo !== null && String(data.invoiceNo).trim()) {
+        scalarUpdate.invoiceNo = String(data.invoiceNo).trim();
+      }
+      if (data.orderDate !== undefined && data.orderDate) {
+        const parsed = new Date(data.orderDate);
+        if (Number.isNaN(parsed.getTime())) throw createHttpError(400, 'Invalid orderDate.');
+        scalarUpdate.orderDate = parsed;
+      }
+      if (data.paymentMethod !== undefined) scalarUpdate.paymentMethod = data.paymentMethod;
+      if (data.paidAmount !== undefined) scalarUpdate.paidAmount = parseFloat(data.paidAmount) || 0;
+      if (data.notes !== undefined) scalarUpdate.notes = data.notes || null;
 
-    // Replace lines if provided
-    if (data.lines) {
-      await tx.salesOrderLine.deleteMany({ where: { soId: id } });
-      await tx.salesOrderLine.createMany({
-        data: data.lines.map((line) => ({
-          soId: id,
-          productId: line.productId,
-          qty: line.qty,
-          unitPrice: line.unitPrice,
-          gstPercent: line.gstPercent ?? 18,
-          discount: line.discount ?? 0,
-        })),
+      if (Object.keys(scalarUpdate).length > 0) {
+        await tx.salesOrder.update({ where: { id }, data: scalarUpdate });
+      }
+
+      // Replace lines if provided
+      if (normalizedLines) {
+        await tx.salesOrderLine.deleteMany({ where: { soId: id } });
+        await tx.salesOrderLine.createMany({
+          data: normalizedLines.map((line) => ({
+            soId: id,
+            ...line,
+          })),
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          module: 'SALES',
+          action: 'UPDATE',
+          referenceId: id,
+          changedById: data.userId || existing.createdById,
+          beforeData: existing,
+          afterData: data,
+        },
       });
+
+      return tx.salesOrder.findUnique({
+        where: { id },
+        include: soIncludes,
+      });
+    });
+  } catch (error) {
+    if (error?.code === 'P2002') {
+      throw createHttpError(400, 'Invoice number already exists.');
     }
-
-    await tx.auditLog.create({
-      data: {
-        module: 'SALES',
-        action: 'UPDATE',
-        referenceId: id,
-        changedById: data.userId || existing.createdById,
-        beforeData: existing,
-        afterData: data,
-      },
-    });
-
-    return tx.salesOrder.findUnique({
-      where: { id },
-      include: soIncludes,
-    });
-  });
+    throw error;
+  }
 };
 
 /**
@@ -165,8 +227,8 @@ const updateSalesOrder = async (id, data) => {
 const deleteSalesOrder = async (id, userId) => {
   const existing = await prisma.salesOrder.findUnique({ where: { id } });
 
-  if (!existing) throw new Error('Sales order not found.');
-  if (existing.status !== 'DRAFT') throw new Error('Only DRAFT orders can be deleted.');
+  if (!existing) throw createHttpError(404, 'Sales order not found.');
+  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be deleted.');
 
   await prisma.$transaction(async (tx) => {
     await tx.salesOrder.delete({ where: { id } });
@@ -188,7 +250,6 @@ const deleteSalesOrder = async (id, userId) => {
  * Confirm a sales order — reserves stock, triggers procurement for MTO shortfalls
  */
 const confirmSalesOrder = async (id, userId) => {
-  // Phase 1: Validate and reserve stock within a transaction
   const so = await prisma.salesOrder.findUnique({
     where: { id },
     include: {
@@ -198,16 +259,15 @@ const confirmSalesOrder = async (id, userId) => {
     },
   });
 
-  if (!so) throw new Error('Sales order not found.');
-  if (so.status !== 'DRAFT') throw new Error('Only DRAFT orders can be confirmed.');
+  if (!so) throw createHttpError(404, 'Sales order not found.');
+  if (so.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be confirmed.');
 
-  // Collect procurement needs
   const procurementNeeds = [];
 
   await prisma.$transaction(async (tx) => {
     for (const line of so.lines) {
       const product = await tx.product.findUnique({ where: { id: line.productId } });
-      const freeToUseQty = product.onHandQty - product.reservedQty;
+      const freeToUseQty = Math.max(0, product.onHandQty - product.reservedQty);
 
       if (freeToUseQty >= line.qty) {
         // Sufficient stock — reserve
@@ -230,13 +290,13 @@ const confirmSalesOrder = async (id, userId) => {
         });
       } else {
         // MTS — insufficient stock error
-        throw new Error(
+        throw createHttpError(
+          400,
           `Insufficient stock for product "${product.name}". Available: ${freeToUseQty}, Requested: ${line.qty}`
         );
       }
     }
 
-    // Update status to CONFIRMED
     await tx.salesOrder.update({
       where: { id },
       data: { status: 'CONFIRMED' },
@@ -290,20 +350,35 @@ const deliverSalesOrder = async (id, deliveryLines, userId) => {
     include: { lines: { include: { product: true } } },
   });
 
-  if (!so) throw new Error('Sales order not found.');
+  if (!so) throw createHttpError(404, 'Sales order not found.');
   if (!['CONFIRMED', 'PARTIALLY_DELIVERED'].includes(so.status)) {
-    throw new Error('Order must be CONFIRMED or PARTIALLY_DELIVERED to deliver.');
+    throw createHttpError(400, 'Order must be CONFIRMED or PARTIALLY_DELIVERED to deliver.');
   }
 
   await prisma.$transaction(async (tx) => {
-    for (const { lineId, deliverQty } of deliveryLines) {
+    for (const item of deliveryLines) {
+      const lineId = parsePositiveInt(item.lineId);
+      const deliverQty = parsePositiveInt(item.deliverQty);
+      if (!lineId || !deliverQty) {
+        throw createHttpError(400, 'Each delivery line requires valid lineId and positive deliverQty.');
+      }
+
       const line = so.lines.find((l) => l.id === lineId);
-      if (!line) throw new Error(`Sales order line ${lineId} not found.`);
+      if (!line) throw createHttpError(404, `Sales order line ${lineId} not found.`);
 
       const remainingQty = line.qty - line.deliveredQty;
       if (deliverQty > remainingQty) {
-        throw new Error(
+        throw createHttpError(
+          400,
           `Cannot deliver ${deliverQty} units for line ${lineId}. Remaining: ${remainingQty}`
+        );
+      }
+
+      const product = await tx.product.findUnique({ where: { id: line.productId } });
+      if (product.onHandQty < deliverQty) {
+        throw createHttpError(
+          400,
+          `Insufficient on-hand stock for "${product.name}". On hand: ${product.onHandQty}, Requested: ${deliverQty}`
         );
       }
 
@@ -313,12 +388,13 @@ const deliverSalesOrder = async (id, deliveryLines, userId) => {
         data: { deliveredQty: { increment: deliverQty } },
       });
 
-      // Decrease on-hand and reserved
+      // Decrease on-hand and clamp reserved decrement so reservedQty never goes negative
+      const releaseReserved = Math.min(product.reservedQty, deliverQty);
       await tx.product.update({
         where: { id: line.productId },
         data: {
           onHandQty: { decrement: deliverQty },
-          reservedQty: { decrement: deliverQty },
+          reservedQty: { decrement: releaseReserved },
         },
       });
 
@@ -363,7 +439,7 @@ const deliverSalesOrder = async (id, deliveryLines, userId) => {
 };
 
 /**
- * Cancel a sales order — releases reserved stock
+ * Cancel a sales order — releases reserved stock if the order was confirmed
  */
 const cancelSalesOrder = async (id, userId) => {
   const so = await prisma.salesOrder.findUnique({
@@ -371,19 +447,25 @@ const cancelSalesOrder = async (id, userId) => {
     include: { lines: true },
   });
 
-  if (!so) throw new Error('Sales order not found.');
+  if (!so) throw createHttpError(404, 'Sales order not found.');
   if (['CANCELLED', 'FULLY_DELIVERED'].includes(so.status)) {
-    throw new Error('Cannot cancel a CANCELLED or FULLY_DELIVERED order.');
+    throw createHttpError(400, 'Cannot cancel a CANCELLED or FULLY_DELIVERED order.');
   }
 
   await prisma.$transaction(async (tx) => {
-    for (const line of so.lines) {
-      const unreserveQty = line.qty - line.deliveredQty;
-      if (unreserveQty > 0) {
-        await tx.product.update({
-          where: { id: line.productId },
-          data: { reservedQty: { decrement: unreserveQty } },
-        });
+    if (['CONFIRMED', 'PARTIALLY_DELIVERED'].includes(so.status)) {
+      for (const line of so.lines) {
+        const unreserveQty = line.qty - line.deliveredQty;
+        if (unreserveQty > 0) {
+          const product = await tx.product.findUnique({ where: { id: line.productId } });
+          const releaseQty = Math.min(product.reservedQty, unreserveQty);
+          if (releaseQty > 0) {
+            await tx.product.update({
+              where: { id: line.productId },
+              data: { reservedQty: { decrement: releaseQty } },
+            });
+          }
+        }
       }
     }
 

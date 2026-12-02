@@ -12,8 +12,20 @@ const getAll = async (req, res) => {
     if (action) where.action = action;
     if (startDate || endDate) {
       where.createdAt = {};
-      if (startDate) where.createdAt.gte = new Date(startDate);
-      if (endDate) where.createdAt.lte = new Date(endDate);
+      if (startDate) {
+        const start = new Date(startDate);
+        if (Number.isNaN(start.getTime())) {
+          return res.status(400).json({ success: false, error: 'Invalid startDate.' });
+        }
+        where.createdAt.gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        if (Number.isNaN(end.getTime())) {
+          return res.status(400).json({ success: false, error: 'Invalid endDate.' });
+        }
+        where.createdAt.lte = end;
+      }
     }
 
     const logs = await prisma.auditLog.findMany({

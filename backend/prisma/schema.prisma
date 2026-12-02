@@ -14,6 +14,7 @@ enum Role {
   MANUFACTURING_USER
   INVENTORY_MANAGER
   BUSINESS_OWNER
+  PRODUCT_MANAGER
 }
 
 enum ProcurementStrategy {

@@ -1,7 +1,8 @@
 const prisma = require('../lib/prisma');
-const auditService = require('./auditService');
-const inventoryService = require('./inventoryService');
 const procurementService = require('./procurementService');
+const { parsePositiveInt, createHttpError } = require('../lib/validation');
+
+const VALID_WORK_ORDER_STATUSES = ['PENDING', 'IN_PROGRESS', 'DONE'];
 
 const moIncludes = {
   product: true,
@@ -46,23 +47,30 @@ const getManufacturingOrderById = async (id) => {
  * Create a new manufacturing order with auto-created work orders
  */
 const createManufacturingOrder = async ({ productId, qty, bomId, assignedToId, createdById }) => {
+  const parsedProductId = parsePositiveInt(productId);
+  const parsedQty = parsePositiveInt(qty);
+  const parsedBomId = parsePositiveInt(bomId);
+  const parsedAssignedToId = assignedToId ? parsePositiveInt(assignedToId) : null;
+
+  if (!parsedProductId || !parsedQty || !parsedBomId) {
+    throw createHttpError(400, 'Valid productId, positive qty, and bomId are required.');
+  }
+
   return prisma.$transaction(async (tx) => {
-    // Fetch BoM with operations
     const bom = await tx.bom.findUnique({
-      where: { id: bomId },
+      where: { id: parsedBomId },
       include: { operations: true },
     });
 
-    if (!bom) throw new Error('BoM not found.');
+    if (!bom) throw createHttpError(404, 'BoM not found.');
 
-    // Create MO
     const mo = await tx.manufacturingOrder.create({
       data: {
-        productId,
-        qty,
-        bomId,
+        productId: parsedProductId,
+        qty: parsedQty,
+        bomId: parsedBomId,
         status: 'DRAFT',
-        assignedToId: assignedToId || null,
+        assignedToId: parsedAssignedToId,
         createdById,
         workOrders: {
           create: bom.operations.map((op) => ({
@@ -82,7 +90,7 @@ const createManufacturingOrder = async ({ productId, qty, bomId, assignedToId, c
         action: 'CREATE',
         referenceId: mo.id,
         changedById: createdById,
-        afterData: { productId, qty, bomId, assignedToId },
+        afterData: { productId: parsedProductId, qty: parsedQty, bomId: parsedBomId, assignedToId: parsedAssignedToId },
       },
     });
 
@@ -96,31 +104,70 @@ const createManufacturingOrder = async ({ productId, qty, bomId, assignedToId, c
 const updateManufacturingOrder = async (id, data) => {
   const existing = await prisma.manufacturingOrder.findUnique({ where: { id } });
 
-  if (!existing) throw new Error('Manufacturing order not found.');
-  if (existing.status !== 'DRAFT') throw new Error('Only DRAFT orders can be updated.');
+  if (!existing) throw createHttpError(404, 'Manufacturing order not found.');
+  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be updated.');
 
-  const updateData = {};
-  if (data.productId !== undefined) updateData.productId = data.productId;
-  if (data.qty !== undefined) updateData.qty = data.qty;
-  if (data.bomId !== undefined) updateData.bomId = data.bomId;
-  if (data.assignedToId !== undefined) updateData.assignedToId = data.assignedToId;
+  return prisma.$transaction(async (tx) => {
+    const updateData = {};
+    if (data.productId !== undefined) {
+      const parsedProductId = parsePositiveInt(data.productId);
+      if (!parsedProductId) throw createHttpError(400, 'Invalid productId.');
+      updateData.productId = parsedProductId;
+    }
+    if (data.qty !== undefined) {
+      const parsedQty = parsePositiveInt(data.qty);
+      if (!parsedQty) throw createHttpError(400, 'Quantity must be a positive integer.');
+      updateData.qty = parsedQty;
+    }
+    if (data.assignedToId !== undefined) {
+      updateData.assignedToId = data.assignedToId ? parsePositiveInt(data.assignedToId) : null;
+    }
 
-  const mo = await prisma.manufacturingOrder.update({
-    where: { id },
-    data: updateData,
-    include: moIncludes,
+    if (data.bomId !== undefined) {
+      const parsedBomId = parsePositiveInt(data.bomId);
+      if (!parsedBomId) throw createHttpError(400, 'Invalid bomId.');
+      if (parsedBomId !== existing.bomId) {
+        const bom = await tx.bom.findUnique({
+          where: { id: parsedBomId },
+          include: { operations: true },
+        });
+        if (!bom) throw createHttpError(404, 'BoM not found.');
+        updateData.bomId = parsedBomId;
+
+        await tx.workOrder.deleteMany({ where: { moId: id } });
+        if (bom.operations.length > 0) {
+          await tx.workOrder.createMany({
+            data: bom.operations.map((op) => ({
+              moId: id,
+              operationName: op.name,
+              workCenter: op.workCenter,
+              durationMins: op.durationMins,
+              status: 'PENDING',
+            })),
+          });
+        }
+      }
+    }
+
+    const mo = await tx.manufacturingOrder.update({
+      where: { id },
+      data: updateData,
+      include: moIncludes,
+    });
+
+    await tx.auditLog.create({
+      data: {
+        module: 'MANUFACTURING',
+        action: 'UPDATE',
+        referenceId: id,
+        changedById: data.userId || existing.createdById,
+        beforeData: existing,
+        afterData: data,
+      },
+    });
+
+    return mo;
   });
-
-  await auditService.createAuditLog({
-    module: 'MANUFACTURING',
-    action: 'UPDATE',
-    referenceId: id,
-    changedById: data.userId || existing.createdById,
-    beforeData: existing,
-    afterData: data,
-  });
-
-  return mo;
 };
 
 /**
@@ -129,8 +176,8 @@ const updateManufacturingOrder = async (id, data) => {
 const deleteManufacturingOrder = async (id, userId) => {
   const existing = await prisma.manufacturingOrder.findUnique({ where: { id } });
 
-  if (!existing) throw new Error('Manufacturing order not found.');
-  if (existing.status !== 'DRAFT') throw new Error('Only DRAFT orders can be deleted.');
+  if (!existing) throw createHttpError(404, 'Manufacturing order not found.');
+  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be deleted.');
 
   await prisma.$transaction(async (tx) => {
     await tx.manufacturingOrder.delete({ where: { id } });
@@ -166,26 +213,23 @@ const confirmManufacturingOrder = async (id, userId) => {
     },
   });
 
-  if (!mo) throw new Error('Manufacturing order not found.');
-  if (mo.status !== 'DRAFT') throw new Error('Only DRAFT orders can be confirmed.');
+  if (!mo) throw createHttpError(404, 'Manufacturing order not found.');
+  if (mo.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be confirmed.');
 
-  // Collect procurement needs
   const procurementNeeds = [];
 
   await prisma.$transaction(async (tx) => {
     for (const component of mo.bom.components) {
       const neededQty = component.qty * mo.qty;
       const product = await tx.product.findUnique({ where: { id: component.componentProductId } });
-      const freeToUseQty = product.onHandQty - product.reservedQty;
+      const freeToUseQty = Math.max(0, product.onHandQty - product.reservedQty);
 
       if (freeToUseQty >= neededQty) {
-        // Sufficient stock — reserve
         await tx.product.update({
           where: { id: product.id },
           data: { reservedQty: { increment: neededQty } },
         });
       } else {
-        // Reserve what's available
         if (freeToUseQty > 0) {
           await tx.product.update({
             where: { id: product.id },
@@ -200,7 +244,6 @@ const confirmManufacturingOrder = async (id, userId) => {
       }
     }
 
-    // Update status to CONFIRMED
     await tx.manufacturingOrder.update({
       where: { id },
       data: { status: 'CONFIRMED' },
@@ -251,8 +294,8 @@ const confirmManufacturingOrder = async (id, userId) => {
 const startManufacturingOrder = async (id, userId) => {
   const existing = await prisma.manufacturingOrder.findUnique({ where: { id } });
 
-  if (!existing) throw new Error('Manufacturing order not found.');
-  if (existing.status !== 'CONFIRMED') throw new Error('Only CONFIRMED orders can be started.');
+  if (!existing) throw createHttpError(404, 'Manufacturing order not found.');
+  if (existing.status !== 'CONFIRMED') throw createHttpError(400, 'Only CONFIRMED orders can be started.');
 
   await prisma.$transaction(async (tx) => {
     await tx.manufacturingOrder.update({
@@ -295,19 +338,28 @@ const completeManufacturingOrder = async (id, userId) => {
     },
   });
 
-  if (!mo) throw new Error('Manufacturing order not found.');
-  if (mo.status !== 'IN_PROGRESS') throw new Error('Only IN_PROGRESS orders can be completed.');
+  if (!mo) throw createHttpError(404, 'Manufacturing order not found.');
+  if (mo.status !== 'IN_PROGRESS') throw createHttpError(400, 'Only IN_PROGRESS orders can be completed.');
 
   await prisma.$transaction(async (tx) => {
     // Consume components
     for (const component of mo.bom.components) {
       const consumeQty = component.qty * mo.qty;
+      const product = await tx.product.findUnique({ where: { id: component.componentProductId } });
 
+      if (product.onHandQty < consumeQty) {
+        throw createHttpError(
+          400,
+          `Insufficient on-hand stock for component "${product.name}". On hand: ${product.onHandQty}, Needed: ${consumeQty}`
+        );
+      }
+
+      const releaseReserved = Math.min(product.reservedQty, consumeQty);
       await tx.product.update({
         where: { id: component.componentProductId },
         data: {
           onHandQty: { decrement: consumeQty },
-          reservedQty: { decrement: consumeQty },
+          reservedQty: { decrement: releaseReserved },
         },
       });
 
@@ -370,7 +422,11 @@ const completeManufacturingOrder = async (id, userId) => {
  */
 const updateWorkOrder = async (woId, data) => {
   const wo = await prisma.workOrder.findUnique({ where: { id: woId } });
-  if (!wo) throw new Error('Work order not found.');
+  if (!wo) throw createHttpError(404, 'Work order not found.');
+
+  if (!VALID_WORK_ORDER_STATUSES.includes(data.status)) {
+    throw createHttpError(400, `Invalid work order status. Allowed: ${VALID_WORK_ORDER_STATUSES.join(', ')}`);
+  }
 
   return prisma.workOrder.update({
     where: { id: woId },

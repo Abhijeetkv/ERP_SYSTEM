@@ -1,5 +1,5 @@
 const prisma = require('../lib/prisma');
-const auditService = require('./auditService');
+const { parsePositiveInt, createHttpError } = require('../lib/validation');
 
 const bomIncludes = {
   product: true,
@@ -9,6 +9,39 @@ const bomIncludes = {
     },
   },
   operations: true,
+};
+
+const normalizeComponents = (components) => {
+  if (!Array.isArray(components) || components.length === 0) {
+    throw createHttpError(400, 'At least one BoM component is required.');
+  }
+
+  return components.map((comp) => {
+    const componentProductId = parsePositiveInt(comp.componentProductId);
+    const qty = parsePositiveInt(comp.qty);
+    if (!componentProductId || !qty) {
+      throw createHttpError(400, 'Each BoM component requires a valid componentProductId and positive qty.');
+    }
+    return { componentProductId, qty };
+  });
+};
+
+const normalizeOperations = (operations = []) => {
+  if (!Array.isArray(operations)) {
+    throw createHttpError(400, 'Operations must be an array.');
+  }
+
+  return operations.map((op) => {
+    const durationMins = Number.parseInt(op.durationMins, 10);
+    if (!op.name || !op.workCenter || !Number.isInteger(durationMins) || durationMins < 0) {
+      throw createHttpError(400, 'Each operation requires name, workCenter, and non-negative durationMins.');
+    }
+    return {
+      name: String(op.name).trim(),
+      durationMins,
+      workCenter: String(op.workCenter).trim(),
+    };
+  });
 };
 
 /**
@@ -35,36 +68,51 @@ const getBomById = async (id) => {
  * Create a new BoM with components and operations
  */
 const createBom = async ({ productId, notes, components, operations, userId }) => {
-  const bom = await prisma.bom.create({
-    data: {
-      productId,
-      notes: notes || null,
-      components: {
-        create: components.map((comp) => ({
-          componentProductId: comp.componentProductId,
-          qty: comp.qty,
-        })),
-      },
-      operations: {
-        create: (operations || []).map((op) => ({
-          name: op.name,
-          durationMins: op.durationMins,
-          workCenter: op.workCenter,
-        })),
-      },
-    },
-    include: bomIncludes,
-  });
+  const parsedProductId = parsePositiveInt(productId);
+  if (!parsedProductId) {
+    throw createHttpError(400, 'Valid productId is required.');
+  }
 
-  await auditService.createAuditLog({
-    module: 'BOM',
-    action: 'CREATE',
-    referenceId: bom.id,
-    changedById: userId,
-    afterData: { productId, notes, components, operations },
-  });
+  const normalizedComponents = normalizeComponents(components);
+  const normalizedOperations = normalizeOperations(operations);
 
-  return bom;
+  return prisma.$transaction(async (tx) => {
+    const product = await tx.product.findUnique({ where: { id: parsedProductId } });
+    if (!product) {
+      throw createHttpError(404, 'Finished product not found.');
+    }
+
+    const bom = await tx.bom.create({
+      data: {
+        productId: parsedProductId,
+        notes: notes || null,
+        components: {
+          create: normalizedComponents,
+        },
+        operations: {
+          create: normalizedOperations,
+        },
+      },
+      include: bomIncludes,
+    });
+
+    await tx.auditLog.create({
+      data: {
+        module: 'BOM',
+        action: 'CREATE',
+        referenceId: bom.id,
+        changedById: userId,
+        afterData: {
+          productId: parsedProductId,
+          notes: notes || null,
+          components: normalizedComponents,
+          operations: normalizedOperations,
+        },
+      },
+    });
+
+    return bom;
+  });
 };
 
 /**
@@ -72,10 +120,24 @@ const createBom = async ({ productId, notes, components, operations, userId }) =
  */
 const updateBom = async (id, data) => {
   return prisma.$transaction(async (tx) => {
+    const existing = await tx.bom.findUnique({
+      where: { id },
+      include: { components: true, operations: true },
+    });
+    if (!existing) {
+      throw createHttpError(404, 'BoM not found.');
+    }
+
     // Update bom fields
     const updateData = {};
-    if (data.productId !== undefined) updateData.productId = data.productId;
-    if (data.notes !== undefined) updateData.notes = data.notes;
+    if (data.productId !== undefined) {
+      const parsedProductId = parsePositiveInt(data.productId);
+      if (!parsedProductId) throw createHttpError(400, 'Invalid productId.');
+      const product = await tx.product.findUnique({ where: { id: parsedProductId } });
+      if (!product) throw createHttpError(404, 'Finished product not found.');
+      updateData.productId = parsedProductId;
+    }
+    if (data.notes !== undefined) updateData.notes = data.notes || null;
 
     if (Object.keys(updateData).length > 0) {
       await tx.bom.update({
@@ -85,28 +147,29 @@ const updateBom = async (id, data) => {
     }
 
     // Replace components if provided
-    if (data.components) {
+    if (data.components !== undefined) {
+      const normalizedComponents = normalizeComponents(data.components);
       await tx.bomComponent.deleteMany({ where: { bomId: id } });
       await tx.bomComponent.createMany({
-        data: data.components.map((comp) => ({
+        data: normalizedComponents.map((comp) => ({
           bomId: id,
-          componentProductId: comp.componentProductId,
-          qty: comp.qty,
+          ...comp,
         })),
       });
     }
 
     // Replace operations if provided
-    if (data.operations) {
+    if (data.operations !== undefined) {
+      const normalizedOperations = normalizeOperations(data.operations);
       await tx.bomOperation.deleteMany({ where: { bomId: id } });
-      await tx.bomOperation.createMany({
-        data: data.operations.map((op) => ({
-          bomId: id,
-          name: op.name,
-          durationMins: op.durationMins,
-          workCenter: op.workCenter,
-        })),
-      });
+      if (normalizedOperations.length > 0) {
+        await tx.bomOperation.createMany({
+          data: normalizedOperations.map((op) => ({
+            bomId: id,
+            ...op,
+          })),
+        });
+      }
     }
 
     await tx.auditLog.create({
@@ -115,6 +178,7 @@ const updateBom = async (id, data) => {
         action: 'UPDATE',
         referenceId: id,
         changedById: data.userId,
+        beforeData: existing,
         afterData: data,
       },
     });
@@ -131,7 +195,12 @@ const updateBom = async (id, data) => {
  */
 const deleteBom = async (id, userId) => {
   const existing = await prisma.bom.findUnique({ where: { id } });
-  if (!existing) throw new Error('BoM not found.');
+  if (!existing) throw createHttpError(404, 'BoM not found.');
+
+  const linkedMoCount = await prisma.manufacturingOrder.count({ where: { bomId: id } });
+  if (linkedMoCount > 0) {
+    throw createHttpError(400, 'Cannot delete BoM because it is referenced by manufacturing orders.');
+  }
 
   await prisma.$transaction(async (tx) => {
     await tx.bom.delete({ where: { id } });

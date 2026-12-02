@@ -1,4 +1,5 @@
 const bomService = require('../services/bomService');
+const { parsePositiveInt, getErrorStatus } = require('../lib/validation');
 
 /**
  * GET /api/boms
@@ -18,7 +19,12 @@ const getAll = async (req, res) => {
  */
 const getById = async (req, res) => {
   try {
-    const bom = await bomService.getBomById(parseInt(req.params.id));
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid BoM ID.' });
+    }
+
+    const bom = await bomService.getBomById(id);
     if (!bom) {
       return res.status(404).json({ success: false, error: 'BoM not found.' });
     }
@@ -35,16 +41,17 @@ const getById = async (req, res) => {
 const create = async (req, res) => {
   try {
     const { productId, notes, components, operations } = req.body;
+    const parsedProductId = parsePositiveInt(productId);
 
-    if (!productId || !components || !Array.isArray(components) || components.length === 0) {
+    if (!parsedProductId || !components || !Array.isArray(components) || components.length === 0) {
       return res.status(400).json({
         success: false,
-        error: 'Product ID and at least one component are required.',
+        error: 'Valid Product ID and at least one component are required.',
       });
     }
 
     const bom = await bomService.createBom({
-      productId,
+      productId: parsedProductId,
       notes,
       components,
       operations: operations || [],
@@ -54,7 +61,9 @@ const create = async (req, res) => {
     return res.status(201).json({ success: true, data: bom });
   } catch (error) {
     console.error('Create BoM error:', error);
-    return res.status(500).json({ success: false, error: error.message || 'Failed to create BoM.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to create BoM.' });
   }
 };
 
@@ -63,14 +72,21 @@ const create = async (req, res) => {
  */
 const update = async (req, res) => {
   try {
-    const bom = await bomService.updateBom(parseInt(req.params.id), {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid BoM ID.' });
+    }
+
+    const bom = await bomService.updateBom(id, {
       ...req.body,
       userId: req.user.id,
     });
     return res.json({ success: true, data: bom });
   } catch (error) {
     console.error('Update BoM error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to update BoM.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to update BoM.' });
   }
 };
 
@@ -79,11 +95,18 @@ const update = async (req, res) => {
  */
 const deleteBom = async (req, res) => {
   try {
-    const result = await bomService.deleteBom(parseInt(req.params.id), req.user.id);
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid BoM ID.' });
+    }
+
+    const result = await bomService.deleteBom(id, req.user.id);
     return res.json({ success: true, data: result });
   } catch (error) {
     console.error('Delete BoM error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to delete BoM.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to delete BoM.' });
   }
 };
 

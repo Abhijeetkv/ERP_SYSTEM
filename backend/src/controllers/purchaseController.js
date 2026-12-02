@@ -1,4 +1,5 @@
 const purchaseService = require('../services/purchaseService');
+const { parsePositiveInt, getErrorStatus } = require('../lib/validation');
 
 /**
  * GET /api/purchase-orders
@@ -18,7 +19,12 @@ const getAll = async (req, res) => {
  */
 const getById = async (req, res) => {
   try {
-    const order = await purchaseService.getPurchaseOrderById(parseInt(req.params.id));
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid purchase order ID.' });
+    }
+
+    const order = await purchaseService.getPurchaseOrderById(id);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Purchase order not found.' });
     }
@@ -35,16 +41,17 @@ const getById = async (req, res) => {
 const create = async (req, res) => {
   try {
     const { vendorId, lines } = req.body;
+    const parsedVendorId = parsePositiveInt(vendorId);
 
-    if (!vendorId || !lines || !Array.isArray(lines) || lines.length === 0) {
+    if (!parsedVendorId || !lines || !Array.isArray(lines) || lines.length === 0) {
       return res.status(400).json({
         success: false,
-        error: 'Vendor ID and at least one line item are required.',
+        error: 'Valid Vendor ID and at least one line item are required.',
       });
     }
 
     const order = await purchaseService.createPurchaseOrder({
-      vendorId,
+      vendorId: parsedVendorId,
       lines,
       createdById: req.user.id,
     });
@@ -52,7 +59,9 @@ const create = async (req, res) => {
     return res.status(201).json({ success: true, data: order });
   } catch (error) {
     console.error('Create purchase order error:', error);
-    return res.status(500).json({ success: false, error: error.message || 'Failed to create purchase order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to create purchase order.' });
   }
 };
 
@@ -61,14 +70,21 @@ const create = async (req, res) => {
  */
 const update = async (req, res) => {
   try {
-    const order = await purchaseService.updatePurchaseOrder(parseInt(req.params.id), {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid purchase order ID.' });
+    }
+
+    const order = await purchaseService.updatePurchaseOrder(id, {
       ...req.body,
       userId: req.user.id,
     });
     return res.json({ success: true, data: order });
   } catch (error) {
     console.error('Update purchase order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to update purchase order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to update purchase order.' });
   }
 };
 
@@ -77,11 +93,18 @@ const update = async (req, res) => {
  */
 const deletePO = async (req, res) => {
   try {
-    const result = await purchaseService.deletePurchaseOrder(parseInt(req.params.id), req.user.id);
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid purchase order ID.' });
+    }
+
+    const result = await purchaseService.deletePurchaseOrder(id, req.user.id);
     return res.json({ success: true, data: result });
   } catch (error) {
     console.error('Delete purchase order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to delete purchase order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to delete purchase order.' });
   }
 };
 
@@ -90,11 +113,18 @@ const deletePO = async (req, res) => {
  */
 const confirm = async (req, res) => {
   try {
-    const order = await purchaseService.confirmPurchaseOrder(parseInt(req.params.id), req.user.id);
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid purchase order ID.' });
+    }
+
+    const order = await purchaseService.confirmPurchaseOrder(id, req.user.id);
     return res.json({ success: true, data: order });
   } catch (error) {
     console.error('Confirm purchase order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to confirm purchase order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to confirm purchase order.' });
   }
 };
 
@@ -103,6 +133,11 @@ const confirm = async (req, res) => {
  */
 const receive = async (req, res) => {
   try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid purchase order ID.' });
+    }
+
     const { lines } = req.body;
 
     if (!lines || !Array.isArray(lines) || lines.length === 0) {
@@ -112,11 +147,13 @@ const receive = async (req, res) => {
       });
     }
 
-    const order = await purchaseService.receivePurchaseOrder(parseInt(req.params.id), lines, req.user.id);
+    const order = await purchaseService.receivePurchaseOrder(id, lines, req.user.id);
     return res.json({ success: true, data: order });
   } catch (error) {
     console.error('Receive purchase order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to receive purchase order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to receive purchase order.' });
   }
 };
 

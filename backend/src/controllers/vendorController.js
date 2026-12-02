@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { parsePositiveInt } = require('../lib/validation');
 
 /**
  * GET /api/vendors
@@ -21,8 +22,13 @@ const getAll = async (req, res) => {
  */
 const getById = async (req, res) => {
   try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid vendor ID.' });
+    }
+
     const vendor = await prisma.vendor.findUnique({
-      where: { id: parseInt(req.params.id) },
+      where: { id },
       include: { products: true, purchaseOrders: true },
     });
 
@@ -44,12 +50,12 @@ const create = async (req, res) => {
   try {
     const { name, contact, email } = req.body;
 
-    if (!name) {
+    if (!name || !String(name).trim()) {
       return res.status(400).json({ success: false, error: 'Vendor name is required.' });
     }
 
     const vendor = await prisma.vendor.create({
-      data: { name, contact, email },
+      data: { name: String(name).trim(), contact: contact || null, email: email || null },
     });
 
     return res.status(201).json({ success: true, data: vendor });
@@ -64,11 +70,20 @@ const create = async (req, res) => {
  */
 const update = async (req, res) => {
   try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid vendor ID.' });
+    }
+
     const { name, contact, email } = req.body;
+    const updateData = {};
+    if (name !== undefined) updateData.name = String(name).trim();
+    if (contact !== undefined) updateData.contact = contact || null;
+    if (email !== undefined) updateData.email = email || null;
 
     const vendor = await prisma.vendor.update({
-      where: { id: parseInt(req.params.id) },
-      data: { name, contact, email },
+      where: { id },
+      data: updateData,
     });
 
     return res.json({ success: true, data: vendor });
@@ -86,8 +101,13 @@ const update = async (req, res) => {
  */
 const deleteVendor = async (req, res) => {
   try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid vendor ID.' });
+    }
+
     await prisma.vendor.delete({
-      where: { id: parseInt(req.params.id) },
+      where: { id },
     });
 
     return res.json({ success: true, data: { message: 'Vendor deleted successfully.' } });
@@ -95,6 +115,9 @@ const deleteVendor = async (req, res) => {
     console.error('Delete vendor error:', error);
     if (error.code === 'P2025') {
       return res.status(404).json({ success: false, error: 'Vendor not found.' });
+    }
+    if (error.code === 'P2003') {
+      return res.status(400).json({ success: false, error: 'Cannot delete vendor because it has linked purchase orders.' });
     }
     return res.status(500).json({ success: false, error: 'Failed to delete vendor.' });
   }

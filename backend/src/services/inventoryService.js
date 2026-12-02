@@ -1,5 +1,5 @@
 const prisma = require('../lib/prisma');
-const auditService = require('./auditService');
+const { parsePositiveInt, createHttpError } = require('../lib/validation');
 
 /**
  * Create a stock ledger entry
@@ -30,7 +30,7 @@ const getStockLedger = async (filters = {}) => {
   const where = {};
 
   if (filters.productId) {
-    where.productId = parseInt(filters.productId);
+    where.productId = filters.productId;
   }
 
   if (filters.movementType) {
@@ -44,10 +44,14 @@ const getStockLedger = async (filters = {}) => {
   if (filters.startDate || filters.endDate) {
     where.createdAt = {};
     if (filters.startDate) {
-      where.createdAt.gte = new Date(filters.startDate);
+      const start = new Date(filters.startDate);
+      if (Number.isNaN(start.getTime())) throw createHttpError(400, 'Invalid startDate.');
+      where.createdAt.gte = start;
     }
     if (filters.endDate) {
-      where.createdAt.lte = new Date(filters.endDate);
+      const end = new Date(filters.endDate);
+      if (Number.isNaN(end.getTime())) throw createHttpError(400, 'Invalid endDate.');
+      where.createdAt.lte = end;
     }
   }
 
@@ -69,21 +73,40 @@ const getStockLedger = async (filters = {}) => {
  * Manual stock adjustment
  */
 const adjustStock = async ({ productId, qtyChange, reason, userId }) => {
+  const parsedProductId = parsePositiveInt(productId);
+  const parsedQtyChange = Number.parseInt(qtyChange, 10);
+
+  if (!parsedProductId) {
+    throw createHttpError(400, 'Valid productId is required.');
+  }
+  if (!Number.isInteger(parsedQtyChange) || parsedQtyChange === 0) {
+    throw createHttpError(400, 'qtyChange must be a non-zero integer.');
+  }
+
   return prisma.$transaction(async (tx) => {
-    // Update product on-hand quantity
+    const product = await tx.product.findUnique({ where: { id: parsedProductId } });
+    if (!product) {
+      throw createHttpError(404, 'Product not found.');
+    }
+    if (product.onHandQty + parsedQtyChange < 0) {
+      throw createHttpError(
+        400,
+        `Adjustment would result in negative stock. Current on-hand: ${product.onHandQty}`
+      );
+    }
+
     await tx.product.update({
-      where: { id: productId },
+      where: { id: parsedProductId },
       data: {
-        onHandQty: { increment: qtyChange },
+        onHandQty: { increment: parsedQtyChange },
       },
     });
 
-    // Create stock ledger entry
     const stockEntry = await tx.stockLedger.create({
       data: {
-        productId,
+        productId: parsedProductId,
         movementType: 'ADJUSTMENT',
-        qtyChange,
+        qtyChange: parsedQtyChange,
         reference: reason || 'Manual Adjustment',
         referenceType: 'ADJUSTMENT',
         createdById: userId,
@@ -96,14 +119,13 @@ const adjustStock = async ({ productId, qtyChange, reason, userId }) => {
       },
     });
 
-    // Create audit log
     await tx.auditLog.create({
       data: {
         module: 'INVENTORY',
         action: 'ADJUSTMENT',
         referenceId: stockEntry.id,
         changedById: userId,
-        afterData: { productId, qtyChange, reason },
+        afterData: { productId: parsedProductId, qtyChange: parsedQtyChange, reason },
       },
     });
 

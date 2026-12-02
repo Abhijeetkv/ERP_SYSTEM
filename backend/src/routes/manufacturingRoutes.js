@@ -16,6 +16,9 @@ router.get('/:id', manufacturingController.getById);
 // POST /api/manufacturing-orders
 router.post('/', manufacturingController.create);
 
+// PUT /api/manufacturing-orders/work-orders/:woId
+router.put('/work-orders/:woId', manufacturingController.updateWorkOrder);
+
 // PUT /api/manufacturing-orders/:id
 router.put('/:id', manufacturingController.update);
 
@@ -30,8 +33,5 @@ router.post('/:id/start', manufacturingController.start);
 
 // POST /api/manufacturing-orders/:id/complete
 router.post('/:id/complete', manufacturingController.complete);
-
-// PUT /api/manufacturing-orders/work-orders/:woId
-router.put('/work-orders/:woId', manufacturingController.updateWorkOrder);
 
 module.exports = router;

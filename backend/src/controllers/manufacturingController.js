@@ -1,4 +1,5 @@
 const manufacturingService = require('../services/manufacturingService');
+const { parsePositiveInt, getErrorStatus } = require('../lib/validation');
 
 /**
  * GET /api/manufacturing-orders
@@ -18,7 +19,12 @@ const getAll = async (req, res) => {
  */
 const getById = async (req, res) => {
   try {
-    const order = await manufacturingService.getManufacturingOrderById(parseInt(req.params.id));
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid manufacturing order ID.' });
+    }
+
+    const order = await manufacturingService.getManufacturingOrderById(id);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Manufacturing order not found.' });
     }
@@ -41,7 +47,9 @@ const create = async (req, res) => {
     return res.status(201).json({ success: true, data: order });
   } catch (error) {
     console.error('Create manufacturing order error:', error);
-    return res.status(500).json({ success: false, error: error.message || 'Failed to create manufacturing order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to create manufacturing order.' });
   }
 };
 
@@ -50,14 +58,21 @@ const create = async (req, res) => {
  */
 const update = async (req, res) => {
   try {
-    const order = await manufacturingService.updateManufacturingOrder(parseInt(req.params.id), {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid manufacturing order ID.' });
+    }
+
+    const order = await manufacturingService.updateManufacturingOrder(id, {
       ...req.body,
       userId: req.user.id,
     });
     return res.json({ success: true, data: order });
   } catch (error) {
     console.error('Update manufacturing order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to update manufacturing order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to update manufacturing order.' });
   }
 };
 
@@ -66,11 +81,18 @@ const update = async (req, res) => {
  */
 const deleteMO = async (req, res) => {
   try {
-    const result = await manufacturingService.deleteManufacturingOrder(parseInt(req.params.id), req.user.id);
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid manufacturing order ID.' });
+    }
+
+    const result = await manufacturingService.deleteManufacturingOrder(id, req.user.id);
     return res.json({ success: true, data: result });
   } catch (error) {
     console.error('Delete manufacturing order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to delete manufacturing order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to delete manufacturing order.' });
   }
 };
 
@@ -79,11 +101,18 @@ const deleteMO = async (req, res) => {
  */
 const confirm = async (req, res) => {
   try {
-    const result = await manufacturingService.confirmManufacturingOrder(parseInt(req.params.id), req.user.id);
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid manufacturing order ID.' });
+    }
+
+    const result = await manufacturingService.confirmManufacturingOrder(id, req.user.id);
     return res.json({ success: true, data: result });
   } catch (error) {
     console.error('Confirm manufacturing order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to confirm manufacturing order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to confirm manufacturing order.' });
   }
 };
 
@@ -92,11 +121,18 @@ const confirm = async (req, res) => {
  */
 const start = async (req, res) => {
   try {
-    const result = await manufacturingService.startManufacturingOrder(parseInt(req.params.id), req.user.id);
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid manufacturing order ID.' });
+    }
+
+    const result = await manufacturingService.startManufacturingOrder(id, req.user.id);
     return res.json({ success: true, data: result });
   } catch (error) {
     console.error('Start manufacturing order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to start manufacturing order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to start manufacturing order.' });
   }
 };
 
@@ -105,11 +141,18 @@ const start = async (req, res) => {
  */
 const complete = async (req, res) => {
   try {
-    const result = await manufacturingService.completeManufacturingOrder(parseInt(req.params.id), req.user.id);
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Invalid manufacturing order ID.' });
+    }
+
+    const result = await manufacturingService.completeManufacturingOrder(id, req.user.id);
     return res.json({ success: true, data: result });
   } catch (error) {
     console.error('Complete manufacturing order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to complete manufacturing order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to complete manufacturing order.' });
   }
 };
 
@@ -118,14 +161,21 @@ const complete = async (req, res) => {
  */
 const updateWorkOrder = async (req, res) => {
   try {
-    const result = await manufacturingService.updateWorkOrder(parseInt(req.params.woId), {
+    const woId = parsePositiveInt(req.params.woId);
+    if (!woId) {
+      return res.status(400).json({ success: false, error: 'Invalid work order ID.' });
+    }
+
+    const result = await manufacturingService.updateWorkOrder(woId, {
       ...req.body,
       userId: req.user.id,
     });
     return res.json({ success: true, data: result });
   } catch (error) {
     console.error('Update work order error:', error);
-    return res.status(400).json({ success: false, error: error.message || 'Failed to update work order.' });
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to update work order.' });
   }
 };
 

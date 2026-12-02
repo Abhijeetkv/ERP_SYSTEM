@@ -1,6 +1,5 @@
 const prisma = require('../lib/prisma');
-const auditService = require('./auditService');
-const inventoryService = require('./inventoryService');
+const { parsePositiveInt, createHttpError } = require('../lib/validation');
 
 const poIncludes = {
   lines: {
@@ -12,6 +11,24 @@ const poIncludes = {
   createdBy: {
     select: { id: true, name: true, email: true, role: true },
   },
+};
+
+const normalizePurchaseLines = (lines) => {
+  if (!Array.isArray(lines) || lines.length === 0) {
+    throw createHttpError(400, 'At least one purchase order line is required.');
+  }
+
+  return lines.map((line) => {
+    const productId = parsePositiveInt(line.productId);
+    const qty = parsePositiveInt(line.qty);
+    const unitCost = Number(line.unitCost);
+
+    if (!productId || !qty || !Number.isFinite(unitCost) || unitCost < 0) {
+      throw createHttpError(400, 'Each purchase line requires valid productId, positive qty, and non-negative unitCost.');
+    }
+
+    return { productId, qty, unitCost };
+  });
 };
 
 /**
@@ -38,17 +55,17 @@ const getPurchaseOrderById = async (id) => {
  * Create a new purchase order with lines
  */
 const createPurchaseOrder = async ({ vendorId, lines, createdById }) => {
+  const parsedVendorId = parsePositiveInt(vendorId);
+  if (!parsedVendorId) throw createHttpError(400, 'Valid vendorId is required.');
+  const normalizedLines = normalizePurchaseLines(lines);
+
   return prisma.$transaction(async (tx) => {
     const po = await tx.purchaseOrder.create({
       data: {
-        vendorId,
+        vendorId: parsedVendorId,
         createdById,
         lines: {
-          create: lines.map((line) => ({
-            productId: line.productId,
-            qty: line.qty,
-            unitCost: line.unitCost,
-          })),
+          create: normalizedLines,
         },
       },
       include: poIncludes,
@@ -60,7 +77,7 @@ const createPurchaseOrder = async ({ vendorId, lines, createdById }) => {
         action: 'CREATE',
         referenceId: po.id,
         changedById: createdById,
-        afterData: { vendorId, lines },
+        afterData: { vendorId: parsedVendorId, lines: normalizedLines },
       },
     });
 
@@ -77,12 +94,18 @@ const updatePurchaseOrder = async (id, data) => {
     include: { lines: true },
   });
 
-  if (!existing) throw new Error('Purchase order not found.');
-  if (existing.status !== 'DRAFT') throw new Error('Only DRAFT orders can be updated.');
+  if (!existing) throw createHttpError(404, 'Purchase order not found.');
+  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be updated.');
+
+  const normalizedLines = data.lines !== undefined ? normalizePurchaseLines(data.lines) : null;
 
   return prisma.$transaction(async (tx) => {
     const updateData = {};
-    if (data.vendorId) updateData.vendorId = data.vendorId;
+    if (data.vendorId !== undefined) {
+      const parsedVendorId = parsePositiveInt(data.vendorId);
+      if (!parsedVendorId) throw createHttpError(400, 'Invalid vendorId.');
+      updateData.vendorId = parsedVendorId;
+    }
 
     if (Object.keys(updateData).length > 0) {
       await tx.purchaseOrder.update({
@@ -91,14 +114,12 @@ const updatePurchaseOrder = async (id, data) => {
       });
     }
 
-    if (data.lines) {
+    if (normalizedLines) {
       await tx.purchaseOrderLine.deleteMany({ where: { poId: id } });
       await tx.purchaseOrderLine.createMany({
-        data: data.lines.map((line) => ({
+        data: normalizedLines.map((line) => ({
           poId: id,
-          productId: line.productId,
-          qty: line.qty,
-          unitCost: line.unitCost,
+          ...line,
         })),
       });
     }
@@ -127,8 +148,8 @@ const updatePurchaseOrder = async (id, data) => {
 const deletePurchaseOrder = async (id, userId) => {
   const existing = await prisma.purchaseOrder.findUnique({ where: { id } });
 
-  if (!existing) throw new Error('Purchase order not found.');
-  if (existing.status !== 'DRAFT') throw new Error('Only DRAFT orders can be deleted.');
+  if (!existing) throw createHttpError(404, 'Purchase order not found.');
+  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be deleted.');
 
   await prisma.$transaction(async (tx) => {
     await tx.purchaseOrder.delete({ where: { id } });
@@ -152,8 +173,8 @@ const deletePurchaseOrder = async (id, userId) => {
 const confirmPurchaseOrder = async (id, userId) => {
   const existing = await prisma.purchaseOrder.findUnique({ where: { id } });
 
-  if (!existing) throw new Error('Purchase order not found.');
-  if (existing.status !== 'DRAFT') throw new Error('Only DRAFT orders can be confirmed.');
+  if (!existing) throw createHttpError(404, 'Purchase order not found.');
+  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be confirmed.');
 
   await prisma.$transaction(async (tx) => {
     await tx.purchaseOrder.update({
@@ -188,19 +209,26 @@ const receivePurchaseOrder = async (id, receiveLines, userId) => {
     include: { lines: { include: { product: true } } },
   });
 
-  if (!po) throw new Error('Purchase order not found.');
+  if (!po) throw createHttpError(404, 'Purchase order not found.');
   if (!['CONFIRMED', 'PARTIALLY_RECEIVED'].includes(po.status)) {
-    throw new Error('Order must be CONFIRMED or PARTIALLY_RECEIVED to receive.');
+    throw createHttpError(400, 'Order must be CONFIRMED or PARTIALLY_RECEIVED to receive.');
   }
 
   await prisma.$transaction(async (tx) => {
-    for (const { lineId, receiveQty } of receiveLines) {
+    for (const item of receiveLines) {
+      const lineId = parsePositiveInt(item.lineId);
+      const receiveQty = parsePositiveInt(item.receiveQty);
+      if (!lineId || !receiveQty) {
+        throw createHttpError(400, 'Each receive line requires valid lineId and positive receiveQty.');
+      }
+
       const line = po.lines.find((l) => l.id === lineId);
-      if (!line) throw new Error(`Purchase order line ${lineId} not found.`);
+      if (!line) throw createHttpError(404, `Purchase order line ${lineId} not found.`);
 
       const remainingQty = line.qty - line.receivedQty;
       if (receiveQty > remainingQty) {
-        throw new Error(
+        throw createHttpError(
+          400,
           `Cannot receive ${receiveQty} units for line ${lineId}. Remaining: ${remainingQty}`
         );
       }

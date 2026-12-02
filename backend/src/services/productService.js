@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { parsePositiveInt, createHttpError } = require('../lib/validation');
 
 /**
  * Get all products with vendor info and computed freeToUseQty
@@ -50,27 +51,49 @@ const getProductById = async (id) => {
  * Create a new product
  */
 const createProduct = async (data) => {
-  const product = await prisma.product.create({
-    data: {
-      name: data.name,
-      sku: data.sku,
-      category: data.category,
-      salesPrice: data.salesPrice,
-      costPrice: data.costPrice,
-      onHandQty: data.onHandQty || 0,
-      reservedQty: data.reservedQty || 0,
-      procurementStrategy: data.procurementStrategy || 'MTS',
-      procurementType: data.procurementType || 'PURCHASE',
-      reorderPoint: data.reorderPoint || 0,
-      vendorId: data.vendorId || null,
-    },
-    include: { vendor: true },
-  });
+  if (!data.name || !data.sku || !data.category) {
+    throw createHttpError(400, 'Product name, sku, and category are required.');
+  }
 
-  return {
-    ...product,
-    freeToUseQty: product.onHandQty - product.reservedQty,
-  };
+  const salesPrice = Number(data.salesPrice);
+  const costPrice = Number(data.costPrice);
+  if (!Number.isFinite(salesPrice) || salesPrice < 0 || !Number.isFinite(costPrice) || costPrice < 0) {
+    throw createHttpError(400, 'Valid non-negative salesPrice and costPrice are required.');
+  }
+
+  const vendorId = data.vendorId ? parsePositiveInt(data.vendorId) : null;
+  if (data.vendorId && !vendorId) {
+    throw createHttpError(400, 'Invalid vendorId.');
+  }
+
+  try {
+    const product = await prisma.product.create({
+      data: {
+        name: String(data.name).trim(),
+        sku: String(data.sku).trim(),
+        category: String(data.category).trim(),
+        salesPrice,
+        costPrice,
+        onHandQty: Number.parseInt(data.onHandQty, 10) || 0,
+        reservedQty: Number.parseInt(data.reservedQty, 10) || 0,
+        procurementStrategy: data.procurementStrategy || 'MTS',
+        procurementType: data.procurementType || 'PURCHASE',
+        reorderPoint: Number.parseInt(data.reorderPoint, 10) || 0,
+        vendorId,
+      },
+      include: { vendor: true },
+    });
+
+    return {
+      ...product,
+      freeToUseQty: product.onHandQty - product.reservedQty,
+    };
+  } catch (error) {
+    if (error?.code === 'P2002') {
+      throw createHttpError(400, 'A product with this SKU already exists.');
+    }
+    throw error;
+  }
 };
 
 /**
@@ -79,37 +102,59 @@ const createProduct = async (data) => {
 const updateProduct = async (id, data) => {
   const updateData = {};
 
-  if (data.name !== undefined) updateData.name = data.name;
-  if (data.sku !== undefined) updateData.sku = data.sku;
-  if (data.category !== undefined) updateData.category = data.category;
-  if (data.salesPrice !== undefined) updateData.salesPrice = data.salesPrice;
-  if (data.costPrice !== undefined) updateData.costPrice = data.costPrice;
-  if (data.onHandQty !== undefined) updateData.onHandQty = data.onHandQty;
-  if (data.reservedQty !== undefined) updateData.reservedQty = data.reservedQty;
+  if (data.name !== undefined) updateData.name = String(data.name).trim();
+  if (data.sku !== undefined) updateData.sku = String(data.sku).trim();
+  if (data.category !== undefined) updateData.category = String(data.category).trim();
+  if (data.salesPrice !== undefined) updateData.salesPrice = Number(data.salesPrice);
+  if (data.costPrice !== undefined) updateData.costPrice = Number(data.costPrice);
+  if (data.onHandQty !== undefined) updateData.onHandQty = Number.parseInt(data.onHandQty, 10) || 0;
+  if (data.reservedQty !== undefined) updateData.reservedQty = Number.parseInt(data.reservedQty, 10) || 0;
   if (data.procurementStrategy !== undefined) updateData.procurementStrategy = data.procurementStrategy;
   if (data.procurementType !== undefined) updateData.procurementType = data.procurementType;
-  if (data.reorderPoint !== undefined) updateData.reorderPoint = data.reorderPoint;
-  if (data.vendorId !== undefined) updateData.vendorId = data.vendorId;
+  if (data.reorderPoint !== undefined) updateData.reorderPoint = Number.parseInt(data.reorderPoint, 10) || 0;
+  if (data.vendorId !== undefined) {
+    updateData.vendorId = data.vendorId ? parsePositiveInt(data.vendorId) : null;
+  }
 
-  const product = await prisma.product.update({
-    where: { id },
-    data: updateData,
-    include: { vendor: true },
-  });
+  try {
+    const product = await prisma.product.update({
+      where: { id },
+      data: updateData,
+      include: { vendor: true },
+    });
 
-  return {
-    ...product,
-    freeToUseQty: product.onHandQty - product.reservedQty,
-  };
+    return {
+      ...product,
+      freeToUseQty: product.onHandQty - product.reservedQty,
+    };
+  } catch (error) {
+    if (error?.code === 'P2025') {
+      throw createHttpError(404, 'Product not found.');
+    }
+    if (error?.code === 'P2002') {
+      throw createHttpError(400, 'A product with this SKU already exists.');
+    }
+    throw error;
+  }
 };
 
 /**
  * Delete product by ID
  */
 const deleteProduct = async (id) => {
-  return prisma.product.delete({
-    where: { id },
-  });
+  try {
+    return await prisma.product.delete({
+      where: { id },
+    });
+  } catch (error) {
+    if (error?.code === 'P2025') {
+      throw createHttpError(404, 'Product not found.');
+    }
+    if (error?.code === 'P2003') {
+      throw createHttpError(400, 'Cannot delete product because it is referenced by orders, BoMs, or stock ledger.');
+    }
+    throw error;
+  }
 };
 
 module.exports = {
