@@ -13,6 +13,9 @@ import ManufacturingOrders from './pages/ManufacturingOrders';
 import StockLedger from './pages/StockLedger';
 import AuditLogs from './pages/AuditLogs';
 import Vendors from './pages/Vendors';
+import Users from './pages/Users';
+import Customers from './pages/Customers';
+import Reports from './pages/Reports';
 
 // Smart default redirect based on role
 const DefaultRedirect = () => {
@@ -130,6 +133,16 @@ const App = () => {
               }
             />
 
+            {/* Customers */}
+            <Route
+              path="/customers"
+              element={
+                <ProtectedRoute roles={['ADMIN', 'SALES_USER', 'BUSINESS_OWNER']}>
+                  <Customers />
+                </ProtectedRoute>
+              }
+            />
+
             {/* Vendors */}
             <Route
               path="/vendors"
@@ -140,12 +153,32 @@ const App = () => {
               }
             />
 
+            {/* Reports — admin & business owner */}
+            <Route
+              path="/reports"
+              element={
+                <ProtectedRoute roles={['ADMIN', 'BUSINESS_OWNER']}>
+                  <Reports />
+                </ProtectedRoute>
+              }
+            />
+
             {/* Audit Logs — admin only */}
             <Route
               path="/audit-logs"
               element={
                 <ProtectedRoute roles={['ADMIN']}>
                   <AuditLogs />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* User Management — admin only */}
+            <Route
+              path="/users"
+              element={
+                <ProtectedRoute roles={['ADMIN']}>
+                  <Users />
                 </ProtectedRoute>
               }
             />

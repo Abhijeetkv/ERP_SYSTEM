@@ -13,8 +13,11 @@ const pageTitles = {
   '/bill-of-materials': 'Bill of Materials',
   '/manufacturing': 'Manufacturing Orders',
   '/inventory': 'Inventory',
+  '/customers': 'Customers',
   '/vendors': 'Vendors',
+  '/reports': 'Reports & Exports',
   '/audit-logs': 'Audit Logs',
+  '/users': 'User Management',
 };
 
 const roleBadgeColors = {

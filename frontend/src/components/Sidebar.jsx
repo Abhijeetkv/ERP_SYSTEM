@@ -9,7 +9,10 @@ import {
   FiSettings,
   FiBox,
   FiUsers,
+  FiUserPlus,
+  FiUserCheck,
   FiClipboard,
+  FiBarChart2,
   FiChevronLeft,
   FiChevronRight,
 } from 'react-icons/fi';
@@ -58,15 +61,33 @@ const navItems = [
     roles: ['ADMIN', 'INVENTORY_MANAGER', 'BUSINESS_OWNER'],
   },
   {
+    label: 'Customers',
+    path: '/customers',
+    icon: FiUserPlus,
+    roles: ['ADMIN', 'SALES_USER', 'BUSINESS_OWNER'],
+  },
+  {
     label: 'Vendors',
     path: '/vendors',
     icon: FiUsers,
     roles: ['ADMIN', 'PURCHASE_USER', 'BUSINESS_OWNER'],
   },
   {
+    label: 'Reports',
+    path: '/reports',
+    icon: FiBarChart2,
+    roles: ['ADMIN', 'BUSINESS_OWNER'],
+  },
+  {
     label: 'Audit Logs',
     path: '/audit-logs',
     icon: FiClipboard,
+    roles: ['ADMIN'],
+  },
+  {
+    label: 'Users',
+    path: '/users',
+    icon: FiUserCheck,
     roles: ['ADMIN'],
   },
 ];

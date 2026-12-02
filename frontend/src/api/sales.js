@@ -15,3 +15,7 @@ export const confirmSalesOrder = (id) => api.post(`/sales-orders/${id}/confirm`)
 export const deliverSalesOrder = (id, lines) => api.post(`/sales-orders/${id}/deliver`, { lines });
 
 export const cancelSalesOrder = (id) => api.post(`/sales-orders/${id}/cancel`);
+
+export const getOrderPayments = (id) => api.get(`/sales-orders/${id}/payments`);
+
+export const recordOrderPayment = (id, data) => api.post(`/sales-orders/${id}/payments`, data);
