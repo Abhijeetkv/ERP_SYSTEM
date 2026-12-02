@@ -97,11 +97,13 @@ ERP system/
 
 - **Role-Based Access Control (RBAC):** Supports `ADMIN`, `BUSINESS_OWNER`, `SALES_USER`, `PURCHASE_USER`, `MANUFACTURING_USER`, `INVENTORY_MANAGER`, and `PRODUCT_MANAGER`, with role-specific default landing routes and route/API guards.
 - **Dashboard:** Order status breakdowns (Sales & Purchase), pending deliveries, active manufacturing orders, low-stock alerts, and recent activity feed.
-- **Sales Orders & Invoicing:** Full invoice creation/editing with GST calculation, discounts, payment tracking, stock reservation on confirmation, partial/full delivery, and cancellation with stock unreservation.
+- **Sales Orders & Invoicing:** Full invoice creation/editing with GST calculation, discounts, payment tracking & partial payments, stock reservation on confirmation, partial/full delivery, printable/PDF GST invoices, and cancellation with stock unreservation.
+- **Customer & Vendor Management:** Dedicated customer directory with order histories alongside vendor GST/registration management.
 - **Procurement (MTS / MTO):** Automatic Purchase Order or Manufacturing Order generation when confirming Make-To-Order (`MTO`) sales orders or manufacturing orders with component shortfalls.
-- **Bill of Materials (BoM) & Manufacturing:** Multi-component BoMs with routing operations, auto-generated Work Orders, component stock reservation/consumption, and finished-goods production.
+- **Bill of Materials (BoM) & Manufacturing:** Multi-component BoMs with sequenced routing operations, auto-generated Work Orders, assignee tracking, component stock reservation/consumption, and finished-goods production.
 - **Inventory & Stock Ledger:** Real-time `onHandQty`, `reservedQty`, `freeToUseQty`, movement tracking (`SALE`, `PURCHASE_RECEIPT`, `MFG_IN`, `MFG_OUT`, `ADJUSTMENT`), and manual stock adjustments.
-- **Audit Logging:** Transactional audit trail across Sales, Purchase, Manufacturing, BoM, Inventory, and Procurement modules.
+- **Reports & Exports:** Sales, Purchase, Inventory Valuation, GST Summary, Manufacturing, Low-Stock, and Payments/Outstanding reports with CSV, Excel (`.xlsx`), and PDF export.
+- **User Management & Audit Logging:** Admin user/role management (create, edit, activate/deactivate, password reset) and searchable transactional audit trail with before/after JSON diffing.
 
 ---
 
@@ -165,6 +167,7 @@ The frontend runs at `http://localhost:5173` and the backend API runs at `http:/
 ### Backend (`backend/`)
 - `npm run dev` — Start the Express server (`node src/server.js`)
 - `npm run seed` — Seed initial users, vendor, products, BoM, and stock ledger entries
+- `npm test` — Run backend integration test suite (`node --test tests/*.test.js`)
 
 ### Frontend (`frontend/`)
 - `npm run dev` — Start Vite development server
@@ -183,11 +186,14 @@ The frontend runs at `http://localhost:5173` and the backend API runs at `http:/
 | `/api/dashboard` | Aggregated metrics, low-stock alerts & recent audit logs |
 | `/api/products` | Product catalog & stock quantities |
 | `/api/vendors` | Vendor management |
-| `/api/sales-orders` | Sales orders CRUD, `confirm`, `deliver`, `cancel` |
+| `/api/customers` | Customer management & order history |
+| `/api/users` | Admin user/role management & manufacturing assignees |
+| `/api/sales-orders` | Sales orders CRUD, `confirm`, `deliver`, `cancel`, `payments` |
 | `/api/purchase-orders` | Purchase orders CRUD, `confirm`, `receive` |
 | `/api/boms` | Bill of Materials CRUD |
 | `/api/manufacturing-orders` | Manufacturing orders CRUD, `confirm`, `start`, `complete`, `work-orders/:woId` |
 | `/api/stock-ledger` | Stock movement history & manual `adjust` |
+| `/api/reports` | Sales, purchases, inventory valuation, GST, manufacturing, low-stock & payments reports |
 | `/api/audit-logs` | Filterable audit log records (`ADMIN` only) |
 
 ---
