@@ -160,20 +160,6 @@ The frontend runs at `http://localhost:5173` and the backend API runs at `http:/
 
 ---
 
-## Default Seeded Accounts
-
-Running `npm run seed` in `backend/` creates the following accounts:
-
-| Role | Email | Password |
-| :--- | :--- | :--- |
-| `ADMIN` | `admin@shiverp.com` | `admin123` |
-| `SALES_USER` | `sales@shiverp.com` | `sales123` |
-| `PURCHASE_USER` | `purchase@shiverp.com` | `purchase123` |
-| `MANUFACTURING_USER` | `mfg@shiverp.com` | `mfg123` |
-| `BUSINESS_OWNER` | `owner@shiverp.com` | `owner123` |
-
----
-
 ## Available Scripts
 
 ### Backend (`backend/`)
