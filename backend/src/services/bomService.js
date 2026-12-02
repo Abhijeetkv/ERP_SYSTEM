@@ -8,7 +8,9 @@ const bomIncludes = {
       componentProduct: true,
     },
   },
-  operations: true,
+  operations: {
+    orderBy: { sequence: 'asc' },
+  },
 };
 
 const normalizeComponents = (components) => {
@@ -31,12 +33,14 @@ const normalizeOperations = (operations = []) => {
     throw createHttpError(400, 'Operations must be an array.');
   }
 
-  return operations.map((op) => {
+  return operations.map((op, index) => {
     const durationMins = Number.parseInt(op.durationMins, 10);
+    const sequence = op.sequence !== undefined ? Number.parseInt(op.sequence, 10) : index + 1;
     if (!op.name || !op.workCenter || !Number.isInteger(durationMins) || durationMins < 0) {
       throw createHttpError(400, 'Each operation requires name, workCenter, and non-negative durationMins.');
     }
     return {
+      sequence: Number.isInteger(sequence) && sequence > 0 ? sequence : index + 1,
       name: String(op.name).trim(),
       durationMins,
       workCenter: String(op.workCenter).trim(),

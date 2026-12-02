@@ -1,15 +1,23 @@
 const prisma = require('../lib/prisma');
+const { parsePositiveInt } = require('../lib/validation');
 
 /**
  * GET /api/audit-logs
  */
 const getAll = async (req, res) => {
   try {
-    const { module, action, startDate, endDate } = req.query;
+    const { module, action, changedById, startDate, endDate } = req.query;
 
     const where = {};
     if (module) where.module = module;
     if (action) where.action = action;
+    if (changedById) {
+      const parsedUserId = parsePositiveInt(changedById);
+      if (!parsedUserId) {
+        return res.status(400).json({ success: false, error: 'Invalid changedById filter.' });
+      }
+      where.changedById = parsedUserId;
+    }
     if (startDate || endDate) {
       where.createdAt = {};
       if (startDate) {
@@ -23,6 +31,10 @@ const getAll = async (req, res) => {
         const end = new Date(endDate);
         if (Number.isNaN(end.getTime())) {
           return res.status(400).json({ success: false, error: 'Invalid endDate.' });
+        }
+        // Include full end day if date-only string is passed
+        if (/^\d{4}-\d{2}-\d{2}$/.test(String(endDate))) {
+          end.setHours(23, 59, 59, 999);
         }
         where.createdAt.lte = end;
       }

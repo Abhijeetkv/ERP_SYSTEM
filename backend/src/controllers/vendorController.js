@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const auditService = require('../services/auditService');
 const { parsePositiveInt } = require('../lib/validation');
 
 /**
@@ -48,14 +49,31 @@ const getById = async (req, res) => {
  */
 const create = async (req, res) => {
   try {
-    const { name, contact, email } = req.body;
+    const { name, contact, email, phone, address, gstNumber, companyRegNo } = req.body;
 
     if (!name || !String(name).trim()) {
       return res.status(400).json({ success: false, error: 'Vendor name is required.' });
     }
 
     const vendor = await prisma.vendor.create({
-      data: { name: String(name).trim(), contact: contact || null, email: email || null },
+      data: {
+        name: String(name).trim(),
+        contact: contact ? String(contact).trim() : null,
+        email: email ? String(email).trim() : null,
+        phone: phone ? String(phone).trim() : null,
+        address: address ? String(address).trim() : null,
+        gstNumber: gstNumber ? String(gstNumber).trim() : null,
+        companyRegNo: companyRegNo ? String(companyRegNo).trim() : null,
+      },
+      include: { products: true },
+    });
+
+    await auditService.createAuditLog({
+      module: 'VENDOR',
+      action: 'CREATE',
+      referenceId: vendor.id,
+      changedById: req.user.id,
+      afterData: vendor,
     });
 
     return res.status(201).json({ success: true, data: vendor });
@@ -75,15 +93,39 @@ const update = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid vendor ID.' });
     }
 
-    const { name, contact, email } = req.body;
+    const existing = await prisma.vendor.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Vendor not found.' });
+    }
+
+    const { name, contact, email, phone, address, gstNumber, companyRegNo } = req.body;
     const updateData = {};
-    if (name !== undefined) updateData.name = String(name).trim();
-    if (contact !== undefined) updateData.contact = contact || null;
-    if (email !== undefined) updateData.email = email || null;
+    if (name !== undefined) {
+      if (!String(name).trim()) {
+        return res.status(400).json({ success: false, error: 'Vendor name cannot be empty.' });
+      }
+      updateData.name = String(name).trim();
+    }
+    if (contact !== undefined) updateData.contact = contact ? String(contact).trim() : null;
+    if (email !== undefined) updateData.email = email ? String(email).trim() : null;
+    if (phone !== undefined) updateData.phone = phone ? String(phone).trim() : null;
+    if (address !== undefined) updateData.address = address ? String(address).trim() : null;
+    if (gstNumber !== undefined) updateData.gstNumber = gstNumber ? String(gstNumber).trim() : null;
+    if (companyRegNo !== undefined) updateData.companyRegNo = companyRegNo ? String(companyRegNo).trim() : null;
 
     const vendor = await prisma.vendor.update({
       where: { id },
       data: updateData,
+      include: { products: true },
+    });
+
+    await auditService.createAuditLog({
+      module: 'VENDOR',
+      action: 'UPDATE',
+      referenceId: id,
+      changedById: req.user.id,
+      beforeData: existing,
+      afterData: updateData,
     });
 
     return res.json({ success: true, data: vendor });
@@ -106,8 +148,21 @@ const deleteVendor = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid vendor ID.' });
     }
 
+    const existing = await prisma.vendor.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Vendor not found.' });
+    }
+
     await prisma.vendor.delete({
       where: { id },
+    });
+
+    await auditService.createAuditLog({
+      module: 'VENDOR',
+      action: 'DELETE',
+      referenceId: id,
+      changedById: req.user.id,
+      beforeData: existing,
     });
 
     return res.json({ success: true, data: { message: 'Vendor deleted successfully.' } });

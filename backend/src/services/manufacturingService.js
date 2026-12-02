@@ -105,7 +105,13 @@ const updateManufacturingOrder = async (id, data) => {
   const existing = await prisma.manufacturingOrder.findUnique({ where: { id } });
 
   if (!existing) throw createHttpError(404, 'Manufacturing order not found.');
-  if (existing.status !== 'DRAFT') throw createHttpError(400, 'Only DRAFT orders can be updated.');
+
+  const isOnlyAssignmentUpdate =
+    data.productId === undefined && data.qty === undefined && data.bomId === undefined;
+
+  if (existing.status !== 'DRAFT' && !(isOnlyAssignmentUpdate && ['CONFIRMED', 'IN_PROGRESS'].includes(existing.status))) {
+    throw createHttpError(400, 'Only DRAFT orders can be updated.');
+  }
 
   return prisma.$transaction(async (tx) => {
     const updateData = {};
@@ -428,12 +434,27 @@ const updateWorkOrder = async (woId, data) => {
     throw createHttpError(400, `Invalid work order status. Allowed: ${VALID_WORK_ORDER_STATUSES.join(', ')}`);
   }
 
-  return prisma.workOrder.update({
+  const updated = await prisma.workOrder.update({
     where: { id: woId },
     data: {
       status: data.status,
     },
   });
+
+  if (data.userId) {
+    await prisma.auditLog.create({
+      data: {
+        module: 'MANUFACTURING',
+        action: 'UPDATE_WORK_ORDER',
+        referenceId: wo.moId,
+        changedById: data.userId,
+        beforeData: { workOrderId: woId, status: wo.status },
+        afterData: { workOrderId: woId, status: data.status },
+      },
+    });
+  }
+
+  return updated;
 };
 
 module.exports = {

@@ -1,4 +1,5 @@
 const salesService = require('../services/salesService');
+const paymentService = require('../services/paymentService');
 const { parsePositiveInt, getErrorStatus } = require('../lib/validation');
 
 /**
@@ -41,6 +42,7 @@ const getById = async (req, res) => {
 const create = async (req, res) => {
   try {
     const {
+      customerId,
       customerName,
       customerPhone,
       customerAddress,
@@ -52,15 +54,16 @@ const create = async (req, res) => {
       lines,
     } = req.body;
 
-    if (!customerName || !String(customerName).trim() || !lines || !Array.isArray(lines) || lines.length === 0) {
+    if ((!customerId && (!customerName || !String(customerName).trim())) || !lines || !Array.isArray(lines) || lines.length === 0) {
       return res.status(400).json({
         success: false,
-        error: 'Customer name and at least one line item are required.',
+        error: 'Customer and at least one line item are required.',
       });
     }
 
     const order = await salesService.createSalesOrder({
-      customerName: String(customerName).trim(),
+      customerId,
+      customerName: customerName ? String(customerName).trim() : '',
       customerPhone,
       customerAddress,
       invoiceNo,
@@ -193,4 +196,55 @@ const cancel = async (req, res) => {
   }
 };
 
-module.exports = { getAll, getById, create, update, delete: deleteSO, confirm, deliver, cancel };
+/**
+ * GET /api/sales-orders/:id/payments
+ */
+const getPayments = async (req, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: 'Invalid sales order ID.' });
+
+    const payments = await paymentService.getPaymentsForOrder(id);
+    return res.json({ success: true, data: payments });
+  } catch (error) {
+    console.error('Get payments error:', error);
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to fetch payments.' });
+  }
+};
+
+/**
+ * POST /api/sales-orders/:id/payments
+ */
+const addPayment = async (req, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: 'Invalid sales order ID.' });
+
+    const result = await paymentService.recordPayment({
+      salesOrderId: id,
+      ...req.body,
+      userId: req.user.id,
+    });
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    console.error('Record payment error:', error);
+    return res
+      .status(getErrorStatus(error, 400))
+      .json({ success: false, error: error.message || 'Failed to record payment.' });
+  }
+};
+
+module.exports = {
+  getAll,
+  getById,
+  create,
+  update,
+  delete: deleteSO,
+  confirm,
+  deliver,
+  cancel,
+  getPayments,
+  addPayment,
+};

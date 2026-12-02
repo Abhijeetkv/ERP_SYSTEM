@@ -26,6 +26,7 @@ const authenticate = async (req, res, next) => {
         name: true,
         email: true,
         role: true,
+        isActive: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -35,6 +36,13 @@ const authenticate = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         error: 'Invalid token. User not found.',
+      });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        error: 'Account deactivated. Access denied.',
       });
     }
 

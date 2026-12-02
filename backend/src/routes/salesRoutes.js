@@ -31,4 +31,10 @@ router.post('/:id/deliver', salesController.deliver);
 // POST /api/sales-orders/:id/cancel
 router.post('/:id/cancel', salesController.cancel);
 
+// GET /api/sales-orders/:id/payments
+router.get('/:id/payments', salesController.getPayments);
+
+// POST /api/sales-orders/:id/payments
+router.post('/:id/payments', authorize('ADMIN', 'SALES_USER'), salesController.addPayment);
+
 module.exports = router;

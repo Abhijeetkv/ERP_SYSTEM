@@ -3,14 +3,68 @@ const procurementService = require('./procurementService');
 const { parsePositiveInt, createHttpError } = require('../lib/validation');
 
 const soIncludes = {
+  customer: true,
   lines: {
     include: {
       product: true,
     },
   },
+  payments: {
+    include: {
+      recordedBy: {
+        select: { id: true, name: true, email: true },
+      },
+    },
+    orderBy: { paymentDate: 'desc' },
+  },
   createdBy: {
     select: { id: true, name: true, email: true, role: true },
   },
+};
+
+/**
+ * Authoritative GST & invoice totals calculation
+ */
+const computeOrderTotals = (order) => {
+  const lines = order?.lines || [];
+  let subTotal = 0;
+  let totalDiscount = 0;
+  let totalGST = 0;
+
+  for (const line of lines) {
+    const qty = Number(line.qty || 0);
+    const unitPrice = Number(line.unitPrice || 0);
+    const discount = Number(line.discount || 0);
+    const gstPercent = Number(line.gstPercent ?? 18);
+    const base = unitPrice * qty;
+    const taxable = Math.max(0, base - discount);
+    const gst = (taxable * gstPercent) / 100;
+
+    subTotal += base;
+    totalDiscount += discount;
+    totalGST += gst;
+  }
+
+  const grandTotal = Number((subTotal - totalDiscount + totalGST).toFixed(2));
+  const paidAmount = Number(Number(order?.paidAmount || 0).toFixed(2));
+  const balance = Number((grandTotal - paidAmount).toFixed(2));
+
+  return {
+    subTotal: Number(subTotal.toFixed(2)),
+    totalDiscount: Number(totalDiscount.toFixed(2)),
+    totalGST: Number(totalGST.toFixed(2)),
+    grandTotal,
+    paidAmount,
+    balance,
+  };
+};
+
+const attachTotals = (order) => {
+  if (!order) return null;
+  return {
+    ...order,
+    totals: computeOrderTotals(order),
+  };
 };
 
 const normalizeOrderLines = (lines) => {
@@ -43,20 +97,22 @@ const normalizeOrderLines = (lines) => {
  * Get all sales orders
  */
 const getAllSalesOrders = async () => {
-  return prisma.salesOrder.findMany({
+  const orders = await prisma.salesOrder.findMany({
     include: soIncludes,
     orderBy: { createdAt: 'desc' },
   });
+  return orders.map(attachTotals);
 };
 
 /**
  * Get single sales order by ID
  */
 const getSalesOrderById = async (id) => {
-  return prisma.salesOrder.findUnique({
+  const order = await prisma.salesOrder.findUnique({
     where: { id },
     include: soIncludes,
   });
+  return attachTotals(order);
 };
 
 /**
@@ -87,6 +143,7 @@ const generateInvoiceNo = async (tx = prisma) => {
  * Create a new sales order with lines
  */
 const createSalesOrder = async ({
+  customerId,
   customerName,
   customerPhone,
   customerAddress,
@@ -103,26 +160,57 @@ const createSalesOrder = async ({
   if (orderDate && Number.isNaN(parsedOrderDate.getTime())) {
     throw createHttpError(400, 'Invalid orderDate.');
   }
+  const parsedCustomerId = customerId ? parsePositiveInt(customerId) : null;
+  if (customerId && !parsedCustomerId) {
+    throw createHttpError(400, 'Invalid customerId.');
+  }
 
   try {
     const order = await prisma.$transaction(async (tx) => {
       const trimmedInvoice = invoiceNo ? String(invoiceNo).trim() : '';
       const resolvedInvoiceNo = trimmedInvoice || (await generateInvoiceNo(tx));
 
+      let resolvedName = customerName;
+      let resolvedPhone = customerPhone || null;
+      let resolvedAddress = customerAddress || null;
+      if (parsedCustomerId) {
+        const cust = await tx.customer.findUnique({ where: { id: parsedCustomerId } });
+        if (!cust) throw createHttpError(404, 'Customer not found.');
+        resolvedName = resolvedName || cust.name;
+        resolvedPhone = resolvedPhone ?? cust.phone;
+        resolvedAddress = resolvedAddress ?? cust.address;
+      }
+
+      const initialPaid = paidAmount ? parseFloat(paidAmount) : 0;
+
       const so = await tx.salesOrder.create({
         data: {
-          customerName,
-          customerPhone: customerPhone || null,
-          customerAddress: customerAddress || null,
+          customerId: parsedCustomerId,
+          customerName: resolvedName,
+          customerPhone: resolvedPhone,
+          customerAddress: resolvedAddress,
           invoiceNo: resolvedInvoiceNo,
           ...(parsedOrderDate ? { orderDate: parsedOrderDate } : {}),
           paymentMethod: paymentMethod || 'Cash',
-          paidAmount: paidAmount ? parseFloat(paidAmount) : 0,
+          paidAmount: initialPaid,
           notes: notes || null,
           createdById,
           lines: {
             create: normalizedLines,
           },
+          ...(initialPaid > 0
+            ? {
+                payments: {
+                  create: {
+                    amount: initialPaid,
+                    paymentDate: parsedOrderDate || new Date(),
+                    paymentMethod: paymentMethod || 'Cash',
+                    reference: 'INITIAL_PAYMENT',
+                    recordedById: createdById,
+                  },
+                },
+              }
+            : {}),
         },
         include: soIncludes,
       });
@@ -133,14 +221,14 @@ const createSalesOrder = async ({
           action: 'CREATE',
           referenceId: so.id,
           changedById: createdById,
-          afterData: { customerName, invoiceNo: resolvedInvoiceNo, lines: normalizedLines },
+          afterData: { customerId: parsedCustomerId, customerName: resolvedName, invoiceNo: resolvedInvoiceNo, lines: normalizedLines },
         },
       });
 
       return so;
     });
 
-    return order;
+    return attachTotals(order);
   } catch (error) {
     if (error?.code === 'P2002') {
       throw createHttpError(400, 'Invoice number already exists.');
@@ -167,6 +255,9 @@ const updateSalesOrder = async (id, data) => {
     return await prisma.$transaction(async (tx) => {
       // Build scalar update payload
       const scalarUpdate = {};
+      if (data.customerId !== undefined) {
+        scalarUpdate.customerId = data.customerId ? parsePositiveInt(data.customerId) : null;
+      }
       if (data.customerName !== undefined) scalarUpdate.customerName = data.customerName;
       if (data.customerPhone !== undefined) scalarUpdate.customerPhone = data.customerPhone || null;
       if (data.customerAddress !== undefined) scalarUpdate.customerAddress = data.customerAddress || null;
@@ -208,10 +299,11 @@ const updateSalesOrder = async (id, data) => {
         },
       });
 
-      return tx.salesOrder.findUnique({
+      const updated = await tx.salesOrder.findUnique({
         where: { id },
         include: soIncludes,
       });
+      return attachTotals(updated);
     });
   } catch (error) {
     if (error?.code === 'P2002') {
@@ -338,7 +430,7 @@ const confirmSalesOrder = async (id, userId) => {
     include: soIncludes,
   });
 
-  return { order: updatedOrder, procurementNotifications };
+  return { order: attachTotals(updatedOrder), procurementNotifications };
 };
 
 /**
@@ -432,10 +524,11 @@ const deliverSalesOrder = async (id, deliveryLines, userId) => {
     });
   });
 
-  return prisma.salesOrder.findUnique({
+  const deliveredOrder = await prisma.salesOrder.findUnique({
     where: { id },
     include: soIncludes,
   });
+  return attachTotals(deliveredOrder);
 };
 
 /**
@@ -486,13 +579,17 @@ const cancelSalesOrder = async (id, userId) => {
     });
   });
 
-  return prisma.salesOrder.findUnique({
+  const cancelledOrder = await prisma.salesOrder.findUnique({
     where: { id },
     include: soIncludes,
   });
+  return attachTotals(cancelledOrder);
 };
 
 module.exports = {
+  soIncludes,
+  computeOrderTotals,
+  attachTotals,
   getAllSalesOrders,
   getSalesOrderById,
   createSalesOrder,
