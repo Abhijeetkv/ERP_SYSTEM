@@ -17,10 +17,37 @@ const vendorRoutes = require('./routes/vendorRoutes');
 const app = express();
 
 // ─── MIDDLEWARE ───
-app.use(cors({
-  origin: 'http://localhost:5173',
+const parseAllowedOrigins = () => {
+  const raw = process.env.CORS_ORIGIN || process.env.FRONTEND_URL || '';
+  const origins = raw
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  if (origins.length === 0 && process.env.NODE_ENV !== 'production') {
+    return ['http://localhost:5173'];
+  }
+
+  return origins;
+};
+
+const allowedOrigins = new Set(parseAllowedOrigins());
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    const normalizedOrigin = origin ? origin.replace(/\/+$/, '') : '';
+    if (!origin || allowedOrigins.has(normalizedOrigin)) {
+      return callback(null, true);
+    }
+    return callback(null, false);
+  },
   credentials: true,
-}));
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json());
 
 // ─── ROUTES ───
@@ -50,9 +77,11 @@ app.use((err, req, res, next) => {
 });
 
 // ─── START SERVER ───
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Shiv Furniture ERP Backend running on port ${PORT}`);
-});
+if (!process.env.VERCEL) {
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => {
+    console.log(`Shiv Furniture ERP Backend running on port ${PORT}`);
+  });
+}
 
 module.exports = app;
