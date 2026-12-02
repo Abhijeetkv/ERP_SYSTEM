@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { FiAlertTriangle } from 'react-icons/fi';
 import Modal from './Modal';
 import LoadingSpinner from './LoadingSpinner';
@@ -45,6 +45,7 @@ const ConfirmDialog = ({
       footer={
         <>
           <button
+            type="button"
             onClick={handleClose}
             disabled={confirming}
             className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
@@ -52,6 +53,7 @@ const ConfirmDialog = ({
             {cancelText}
           </button>
           <button
+            type="button"
             onClick={handleConfirm}
             disabled={confirming}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-50 ${styles.button}`}

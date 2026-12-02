@@ -1,9 +1,10 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { login as loginApi, getMe } from '../api/auth';
 import toast from 'react-hot-toast';
 
 const AuthContext = createContext(null);
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) throw new Error('useAuth must be used within AuthProvider');
@@ -21,13 +22,19 @@ export const AuthProvider = ({ children }) => {
   });
   const [token, setToken] = useState(localStorage.getItem('token'));
   const [loading, setLoading] = useState(true);
+  const skipNextValidateRef = useRef(false);
 
   useEffect(() => {
+    if (skipNextValidateRef.current) {
+      skipNextValidateRef.current = false;
+      return;
+    }
+
     const validateToken = async () => {
       if (token) {
         try {
           const res = await getMe();
-          const userData = res.data.data || res.data;
+          const userData = res.data?.data || res.data;
           setUser(userData);
           localStorage.setItem('user', JSON.stringify(userData));
         } catch {
@@ -44,12 +51,14 @@ export const AuthProvider = ({ children }) => {
 
   const login = useCallback(async (email, password) => {
     const res = await loginApi(email, password);
-    const { token: newToken, user: userData } = res.data.data;
+    const payload = res.data?.data || res.data || {};
+    const { token: newToken, user: userData } = payload;
 
     if (!newToken || !userData) {
       throw new Error('Unexpected login response from server.');
     }
 
+    skipNextValidateRef.current = true;
     localStorage.setItem('token', newToken);
     localStorage.setItem('user', JSON.stringify(userData));
     setToken(newToken);

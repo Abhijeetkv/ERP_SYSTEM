@@ -1,5 +1,3 @@
-import React from 'react';
-
 const getValue = (item, path) => {
   if (!path) return item;
   return path.split('.').reduce((value, key) => value?.[key], item);

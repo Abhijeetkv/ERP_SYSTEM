@@ -1,5 +1,3 @@
-import React from 'react';
-
 const PageHeader = ({ title, description, children }) => {
   return (
     <div className="mb-8">

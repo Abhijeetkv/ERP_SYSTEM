@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Sidebar from './Sidebar';
@@ -75,7 +75,7 @@ const Layout = () => {
           />
 
           {/* Sidebar panel */}
-          <div className="relative z-10 animate-slide-down w-64">
+          <div className="relative z-10 animate-fade-in w-64">
             <Sidebar collapsed={false} onToggle={() => setMobileOpen(false)} />
           </div>
 

@@ -1,5 +1,4 @@
-import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import LoadingSpinner from './LoadingSpinner';
 import { FiShieldOff } from 'react-icons/fi';
@@ -28,12 +27,12 @@ const ProtectedRoute = ({ roles, children }) => {
           You don't have permission to view this page. Contact your
           administrator if you believe this is a mistake.
         </p>
-        <a
-          href="/dashboard"
+        <Link
+          to="/"
           className="mt-6 inline-flex items-center gap-2 rounded-lg bg-primary-500 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-600"
         >
-          Go to Dashboard
-        </a>
+          Go to Home
+        </Link>
       </div>
     );
   }

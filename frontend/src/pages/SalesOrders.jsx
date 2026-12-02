@@ -133,6 +133,7 @@ const InvoiceModal = ({ isOpen, onClose, order, products, onSaved }) => {
         customerPhone: customerPhone.trim() || null,
         customerAddress: customerAddress.trim() || null,
         invoiceNo: invoiceNo.trim() || null,
+        orderDate: invoiceDate || undefined,
         paymentMethod,
         paidAmount: parseFloat(paidAmount) || 0,
         notes: notes.trim() || null,
@@ -161,12 +162,25 @@ const InvoiceModal = ({ isOpen, onClose, order, products, onSaved }) => {
     }
   };
 
+  const handleClose = () => {
+    if (!saving) onClose();
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, saving, onClose]);
+
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 py-8">
       {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
+      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={handleClose} />
 
       {/* Dialog */}
       <div className="relative w-full max-w-7xl rounded-2xl bg-gray-50 shadow-2xl">
@@ -178,7 +192,7 @@ const InvoiceModal = ({ isOpen, onClose, order, products, onSaved }) => {
             </h2>
             <p className="text-xs text-slate-500">Add customer, items and generate invoice</p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+          <button type="button" onClick={handleClose} disabled={saving} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-30">
             <FiX className="h-5 w-5" />
           </button>
         </div>
@@ -292,7 +306,7 @@ const InvoiceModal = ({ isOpen, onClose, order, products, onSaved }) => {
                               className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs outline-none focus:border-indigo-400"
                               required
                             >
-                              <option value="">Poduct..</option>
+                              <option value="">Product...</option>
                               {products.map((p) => (
                                 <option key={p.id} value={p.id}>{p.name}</option>
                               ))}

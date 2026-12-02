@@ -1,5 +1,3 @@
-import React from 'react';
-
 const statusConfig = {
   DRAFT: { bg: 'bg-gray-100', text: 'text-gray-700', dot: 'bg-gray-400' },
   CONFIRMED: { bg: 'bg-blue-100', text: 'text-blue-700', dot: 'bg-blue-400' },

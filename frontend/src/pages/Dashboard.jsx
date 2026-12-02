@@ -13,7 +13,6 @@ import {
   FiPackage,
   FiClipboard,
   FiUsers,
-  FiDollarSign,
   FiBox,
   FiTool,
   FiClock,
@@ -43,14 +42,47 @@ const timeAgo = (dateStr) => {
 };
 
 const moduleIcons = {
+  SALES: FiShoppingCart,
   SalesOrder: FiShoppingCart,
+  PURCHASE: FiClipboard,
   PurchaseOrder: FiClipboard,
+  PROCUREMENT: FiTruck,
   Product: FiPackage,
+  MANUFACTURING: FiSettings,
   ManufacturingOrder: FiSettings,
   Vendor: FiUsers,
+  INVENTORY: FiBox,
   Inventory: FiBox,
   BOM: FiTool,
   default: FiActivity,
+};
+
+const moduleLabels = {
+  SALES: 'Sales Order',
+  PURCHASE: 'Purchase Order',
+  MANUFACTURING: 'Manufacturing',
+  INVENTORY: 'Inventory',
+  BOM: 'Bill of Materials',
+  PROCUREMENT: 'Procurement',
+};
+
+const formatModuleName = (module) => {
+  if (!module) return 'System';
+  if (moduleLabels[module]) return moduleLabels[module];
+  if (module === module.toUpperCase()) {
+    return module.charAt(0) + module.slice(1).toLowerCase();
+  }
+  return module.replace(/([A-Z])/g, ' $1').trim();
+};
+
+const toStatusMap = (list, fallbackObj) => {
+  if (Array.isArray(list)) {
+    return list.reduce((acc, item) => {
+      if (item?.status) acc[item.status] = item.count ?? 0;
+      return acc;
+    }, {});
+  }
+  return fallbackObj || {};
 };
 
 const getModuleIcon = (module) => moduleIcons[module] || moduleIcons.default;
@@ -193,16 +225,16 @@ const Dashboard = () => {
     );
   }
 
-  const {
-    totalSalesOrders = 0,
-    pendingDeliveries = 0,
-    activeManufacturing = 0,
-    lowStockCount = 0,
-    salesByStatus = {},
-    purchaseByStatus = {},
-    lowStockItems = [],
-    recentActivity = [],
-  } = data;
+  const salesByStatus = toStatusMap(data.salesOrdersByStatus, data.salesByStatus);
+  const purchaseByStatus = toStatusMap(data.purchaseOrdersByStatus, data.purchaseByStatus);
+  const totalSalesOrders =
+    data.totalSalesOrders ??
+    Object.values(salesByStatus).reduce((sum, count) => sum + Number(count || 0), 0);
+  const pendingDeliveries = data.pendingDeliveries ?? 0;
+  const activeManufacturing = data.activeManufacturingOrders ?? data.activeManufacturing ?? 0;
+  const lowStockItems = data.lowStockAlerts ?? data.lowStockItems ?? [];
+  const lowStockCount = data.lowStockCount ?? lowStockItems.length;
+  const recentActivity = data.recentAuditLogs ?? data.recentActivity ?? [];
 
   const greeting = () => {
     const hour = new Date().getHours();
@@ -342,6 +374,8 @@ const Dashboard = () => {
           <div className="divide-y divide-gray-50">
             {recentActivity.slice(0, 20).map((log, idx) => {
               const IconComp = getModuleIcon(log.module);
+              const refId = log.referenceId ?? log.documentId;
+              const actorName = log.changedBy?.name || log.userName || log.user?.name || 'System';
               return (
                 <div
                   key={log._id || log.id || idx}
@@ -352,20 +386,20 @@ const Dashboard = () => {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-gray-900">
-                      <span className="font-medium">{log.module?.replace(/([A-Z])/g, ' $1').trim()}</span>
+                      <span className="font-medium">{formatModuleName(log.module)}</span>
                       {' '}
                       <span className="text-gray-500">
                         {log.action?.toLowerCase().replace(/_/g, ' ')}
                       </span>
-                      {log.documentId && (
+                      {refId != null && (
                         <span className="text-gray-400 ml-1 font-mono text-xs">
-                          #{typeof log.documentId === 'string' ? log.documentId.slice(-6) : log.documentId}
+                          #{typeof refId === 'string' ? refId.slice(-6) : refId}
                         </span>
                       )}
                     </p>
                     <div className="flex items-center gap-2 mt-0.5">
                       <span className="text-xs text-gray-400">
-                        {log.userName || log.user?.name || 'System'}
+                        {actorName}
                       </span>
                       <span className="text-gray-200">•</span>
                       <span className="text-xs text-gray-400">

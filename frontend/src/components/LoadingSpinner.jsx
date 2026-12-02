@@ -1,9 +1,10 @@
 import React from 'react';
 
 const LoadingSpinner = ({ fullPage = false, size = 24, className = '' }) => {
+  const colorClass = /\btext-/.test(className) ? '' : 'text-primary-500';
   const spinner = (
     <svg
-      className={`animate-spin text-primary-500 ${className}`}
+      className={`animate-spin ${colorClass} ${className}`.trim()}
       style={{ width: size, height: size }}
       xmlns="http://www.w3.org/2000/svg"
       fill="none"

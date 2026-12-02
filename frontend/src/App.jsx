@@ -1,4 +1,3 @@
-import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Toaster } from 'react-hot-toast';
@@ -25,6 +24,7 @@ const DefaultRedirect = () => {
     PURCHASE_USER: '/purchase-orders',
     MANUFACTURING_USER: '/manufacturing',
     INVENTORY_MANAGER: '/inventory',
+    PRODUCT_MANAGER: '/products',
   };
 
   return <Navigate to={roleHome[user.role] || '/dashboard'} replace />;
